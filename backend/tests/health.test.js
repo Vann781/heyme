@@ -31,8 +31,8 @@ describe('API basics', () => {
     assert.equal(body.error.message, 'Not found');
   });
 
-  it('requires a signed-in participant for event routes', async () => {
-    const res = await fetch(`${baseUrl}/api/events/1/photos`);
+  it('requires a signed-in organizer for admin routes', async () => {
+    const res = await fetch(`${baseUrl}/api/admin/events`);
     assert.equal(res.status, 401);
   });
 });

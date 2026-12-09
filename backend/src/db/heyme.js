@@ -9,6 +9,7 @@
  * pgvector note: PostgREST moves `vector(512)` as its text form "[f1,f2,...]".
  * encodeVector/decodeVector convert to and from Float32Array.
  */
+import { randomBytes } from 'node:crypto';
 import { getSupabase } from './supabase.js';
 
 // --- pgvector (de)serialization -------------------------------------------
@@ -213,14 +214,32 @@ export async function setEventStatus(eventId, status, extra = {}) {
   );
 }
 
-/** Publishes an event and opens its availability window (default 15 days). */
+/**
+ * Publishes an event, opens its availability window (default 15 days) and
+ * ensures it has a stable public share token (the participant link / QR).
+ */
 export async function publishEvent(eventId, { availabilityDays = 15 } = {}) {
   const now = new Date();
   const until = new Date(now.getTime() + availabilityDays * 24 * 60 * 60 * 1000);
+  const event = await getEvent(eventId);
+  const shareToken = event?.share_token ?? randomBytes(9).toString('base64url');
   return setEventStatus(eventId, 'published', {
     published_at: now.toISOString(),
     available_until: until.toISOString(),
+    share_token: shareToken,
   });
+}
+
+/** Resolves an event by its public share token (the participant link). */
+export async function getEventByShareToken(shareToken) {
+  const db = getSupabase();
+  const { data, error } = await db
+    .from('heyme_events')
+    .select('*')
+    .eq('share_token', shareToken)
+    .maybeSingle();
+  if (error) throw new Error(`getEventByShareToken: ${error.message}`);
+  return data;
 }
 
 // --- drive sources ---------------------------------------------------------
@@ -381,7 +400,7 @@ export async function loadEventEmbeddings(eventId) {
  * transaction (PostgREST), so on a failure writing the result set the session
  * row is cleaned up to avoid a session that authorizes nothing.
  */
-export async function createSearchSession({ token, eventId, userId, verificationId = null, expiresAt, photoIds }) {
+export async function createSearchSession({ token, eventId, userId = null, verificationId = null, expiresAt, photoIds }) {
   const db = getSupabase();
   const session = unwrap(
     await db
@@ -401,6 +420,20 @@ export async function createSearchSession({ token, eventId, userId, verification
     }
   }
   return session;
+}
+
+/** Active (unexpired) search session by token alone — participants are anonymous. */
+export async function getActiveSearchSession(token) {
+  const db = getSupabase();
+  const nowIso = new Date().toISOString();
+  const { data, error } = await db
+    .from('heyme_search_sessions')
+    .select('*')
+    .eq('token', token)
+    .gt('expires_at', nowIso)
+    .maybeSingle();
+  if (error) throw new Error(`getActiveSearchSession: ${error.message}`);
+  return data;
 }
 
 /** Active (unexpired) search session owned by this user, or null. */

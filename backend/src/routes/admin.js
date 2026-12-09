@@ -1,4 +1,5 @@
 import { Router } from 'express';
+import { config } from '../config.js';
 import { AppError } from '../middleware/errorHandler.js';
 import * as repo from '../db/heyme.js';
 import { getGoogleDriveService, parseDriveFolderId } from '../services/googleDrive.js';
@@ -6,6 +7,9 @@ import { getEventIndexer } from '../services/eventIndexer.js';
 
 /** Proof-of-control marker name an organizer adds to their folder. */
 const markerFor = (event) => `heyme-verify-${String(event.id).slice(0, 8)}`;
+
+/** Public participant link for a published event. */
+const shareUrl = (token) => (token ? `${config.frontendUrl}/e/${token}` : null);
 
 /**
  * Organizer routes (mounted at /api/admin for frontend compatibility). Any
@@ -53,6 +57,8 @@ router.get('/events', async (req, res) => {
         faceCount: await repo.countFaces(event.id),
         drive: source ? { connected: true, verified: source.control_verified } : { connected: false },
         progress: indexer.progressFor(event.id),
+        shareToken: event.share_token ?? null,
+        shareUrl: shareUrl(event.share_token),
       };
     }),
   );
@@ -78,7 +84,13 @@ router.post('/events', async (req, res) => {
 router.post('/events/:eventId/publish', async (req, res) => {
   const event = await organizerEvent(req);
   const updated = await repo.publishEvent(event.id);
-  res.json({ id: updated.id, status: updated.status, availableUntil: updated.available_until });
+  res.json({
+    id: updated.id,
+    status: updated.status,
+    availableUntil: updated.available_until,
+    shareToken: updated.share_token,
+    shareUrl: shareUrl(updated.share_token),
+  });
 });
 
 /** POST /api/admin/events/:eventId/members — authorize a participant by email. */

@@ -68,10 +68,14 @@ describe('admin allowlist', () => {
 describe('authorization gate', () => {
   const as = (claims) => ({ headers: { cookie: `${SESSION_COOKIE}=${createSessionToken('u1', claims)}` } });
 
-  it('turns away anonymous callers', async () => {
-    for (const route of ['/api/events', '/api/events/abc', '/api/searches/anything', '/api/admin/events']) {
-      assert.equal((await fetch(`${baseUrl}${route}`)).status, 401, route);
-    }
+  it('turns away anonymous callers from organizer routes', async () => {
+    assert.equal((await fetch(`${baseUrl}/api/admin/events`)).status, 401);
+  });
+
+  it('leaves the public participant + photo routes open (not 401)', async () => {
+    // These are token-gated, not account-gated: a bad token is 404, never 401.
+    assert.notEqual((await fetch(`${baseUrl}/api/e/bogus-token`)).status, 401);
+    assert.notEqual((await fetch(`${baseUrl}/api/searches/bogus-token`)).status, 401);
   });
 
   it('leaves the health check open', async () => {

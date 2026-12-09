@@ -20,7 +20,7 @@ const router = Router();
 
 /** Resolves and authorizes a photo, or throws. */
 async function authorizePhoto(req) {
-  const session = await repo.getActiveSearchSessionForUser(req.params.token, req.user.id);
+  const session = await repo.getActiveSearchSession(req.params.token);
   // One message for "no such search" and "expired", so nothing can be probed.
   if (!session) throw new AppError('This link has expired. Please search again.', 404);
 
@@ -63,7 +63,7 @@ async function fetchImage(req, photo) {
 
 /** GET /api/searches/:token — the photos this search found. */
 router.get('/:token', async (req, res) => {
-  const session = await repo.getActiveSearchSessionForUser(req.params.token, req.user.id);
+  const session = await repo.getActiveSearchSession(req.params.token);
   if (!session) throw new AppError('This link has expired. Please search again.', 404);
 
   const event = await repo.getEvent(session.event_id);

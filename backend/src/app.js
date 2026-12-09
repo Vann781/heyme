@@ -5,7 +5,7 @@ import cors from 'cors';
 import { config } from './config.js';
 import healthRoutes from './routes/health.js';
 import authRoutes from './routes/auth.js';
-import eventRoutes from './routes/events.js';
+import participantRoutes from './routes/participant.js';
 import photoRoutes from './routes/photos.js';
 import adminRoutes from './routes/admin.js';
 import { errorHandler, notFoundHandler } from './middleware/errorHandler.js';
@@ -33,9 +33,10 @@ export function createApp(services = {}) {
   app.use('/api/health', healthRoutes);
   app.use('/api/auth', authRoutes);
 
-  // Events, searches and photos are for signed-in participants only.
-  app.use('/api/events', requireAuth, eventRoutes);
-  app.use('/api/searches', requireAuth, photoRoutes);
+  // Participants are anonymous: the event share link (/api/e/:token) grants the
+  // search, and the result-session token alone authorizes photo delivery.
+  app.use('/api/e', participantRoutes);
+  app.use('/api/searches', photoRoutes);
 
   // Organizers: any signed-in user manages their own organization's events;
   // per-event authorization is enforced inside the routes.
