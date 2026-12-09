@@ -128,7 +128,7 @@ export class GoogleDriveService {
 
   /** Email of the service account the Drive folder must be shared with. */
   async getServiceAccountEmail() {
-    this.assertConfigured();
+    this.assertCredentials();
     return this.#credentials().client_email ?? null;
   }
 
