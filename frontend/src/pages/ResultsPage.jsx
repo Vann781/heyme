@@ -63,10 +63,8 @@ export function ResultsPage() {
   if (photos.length === 0) {
     return (
       <Shell>
-        <div className="grid h-20 w-20 place-items-center rounded-full bg-grape-soft text-grape">
-          <Icon name="search" className="h-9 w-9" />
-        </div>
-        <h1 className="title mt-5 text-3xl text-ink">No photos found… yet</h1>
+        <img src="/brand/illustration.jpg" alt="" className="mb-5 w-64 max-w-full rounded-2xl shadow-sm" />
+        <h1 className="title text-3xl text-ink">No photos found… yet</h1>
         <p className="mt-3 max-w-md text-[15px] leading-relaxed text-ink-soft">
           We compared your selfies against every face in {event.name} and didn't find a match. You may
           not be in these photos, or your face was too small or blurry to read. Try again somewhere brighter!
