@@ -28,6 +28,7 @@ export function AdminPage() {
   const [folderUrl, setFolderUrl] = useState('');
   const [pending, setPending] = useState({});
   const [copied, setCopied] = useState(null);
+  const [bp, setBp] = useState({}); // browser-indexing progress, per event
   const timer = useRef(null);
 
   const refresh = useCallback(async () => {
@@ -83,6 +84,20 @@ export function AdminPage() {
     navigator.clipboard?.writeText(url);
     setCopied(id);
     setTimeout(() => setCopied(null), 1500);
+  }
+
+  async function processInBrowser(event) {
+    setError(null);
+    setBp((m) => ({ ...m, [event.id]: { state: 'loading', message: 'Starting…' } }));
+    try {
+      const { indexInBrowser } = await import('../lib/indexer.js'); // lazy — keeps ORT out of the main bundle
+      await indexInBrowser(event.id, { onProgress: (p) => setBp((m) => ({ ...m, [event.id]: p })) });
+      await refresh();
+    } catch (e) {
+      setError(e.message);
+    } finally {
+      setBp((m) => ({ ...m, [event.id]: null }));
+    }
   }
 
   function confirmDelete(event) {
@@ -149,19 +164,26 @@ export function AdminPage() {
                       <p className="truncate text-[15px] font-bold text-ink">{event.name}</p>
                       <Badge status={event.status}>{STATUS[event.status] ?? event.status}</Badge>
                     </div>
-                    <p className="mt-0.5 text-sm text-muted">
-                      {event.photoCount > 0 ? <>{event.photoCount} photos · {event.faceCount} faces</> : 'No photos yet'}
-                      {event.status === 'indexing' && event.progress?.total != null && <> · {event.progress.processed}/{event.progress.total}</>}
-                    </p>
+                    {bp[event.id] ? (
+                      <p className="mt-0.5 text-sm font-semibold text-accent">
+                        {bp[event.id].state === 'loading'
+                          ? bp[event.id].message
+                          : `Processing on your device · ${bp[event.id].processed ?? 0}/${bp[event.id].total ?? '…'} · ${bp[event.id].faces ?? 0} faces`}
+                      </p>
+                    ) : (
+                      <p className="mt-0.5 text-sm text-muted">
+                        {event.photoCount > 0 ? <>{event.photoCount} photos · {event.faceCount} faces</> : 'No photos yet'}
+                      </p>
+                    )}
                   </div>
                   <div className="flex shrink-0 items-center gap-2">
                     {!event.drive?.connected && event.status !== 'published' && (
                       <Button variant="ghost" className="px-4 py-2 text-sm" onClick={() => { setOpen(isOpen ? null : event.id); setFolderUrl(''); }}>Connect Drive</Button>
                     )}
-                    {event.drive?.verified && !['indexing', 'ready', 'published'].includes(event.status) && (
-                      <Button variant="ghost" className="px-4 py-2 text-sm" disabled={busyWith !== null} onClick={() => run(() => api.indexEvent(event.id))}>Process photos</Button>
+                    {event.drive?.verified && !['ready', 'published'].includes(event.status) && !bp[event.id] && (
+                      <Button variant="ghost" className="px-4 py-2 text-sm" disabled={Object.values(bp).some(Boolean)} onClick={() => processInBrowser(event)}>Process photos</Button>
                     )}
-                    {event.status === 'indexing' && <Spinner />}
+                    {bp[event.id] && <Spinner />}
                     {event.status === 'ready' && <Button className="px-4 py-2 text-sm" onClick={() => run(() => api.publishEvent(event.id))}>Publish</Button>}
                     {event.status === 'published' && <Button variant="ghost" className="flex items-center gap-1.5 px-4 py-2 text-sm" onClick={() => setOpen(isOpen ? null : event.id)}><Icon name="link" className="h-4 w-4" /> Share &amp; manage</Button>}
                     <button title="Delete event" onClick={() => confirmDelete(event)} className="grid h-9 w-9 shrink-0 place-items-center rounded-full text-muted hover:bg-[#ffe9e6] hover:text-[#c0362c]">
@@ -215,7 +237,7 @@ export function AdminPage() {
                         <Button as="a" variant="ghost" href={event.shareUrl} target="_blank" rel="noreferrer" className="px-5 py-2 text-sm">Preview →</Button>
                       </div>
                       <div className="mt-4 flex flex-wrap gap-2 border-t border-line pt-3 text-sm">
-                        <button className="font-semibold text-ink-soft hover:text-ink" disabled={busyWith !== null} onClick={() => run(() => api.syncEvent(event.id))}>Re-sync photos</button>
+                        <button className="font-semibold text-ink-soft hover:text-ink" disabled={Object.values(bp).some(Boolean)} onClick={() => processInBrowser(event)}>Re-sync photos</button>
                         <span className="text-line-strong">·</span>
                         <button className="font-semibold text-ink-soft hover:text-ink" onClick={() => run(() => api.extendEvent(event.id, 15))}>Extend +15 days</button>
                         <span className="text-line-strong">·</span>

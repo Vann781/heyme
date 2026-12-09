@@ -4,6 +4,7 @@ import tailwindcss from '@tailwindcss/vite';
 
 export default defineConfig({
   plugins: [react(), tailwindcss()],
+  build: { chunkSizeWarningLimit: 2000 },
   server: {
     port: 5173,
     // Forward API calls to the backend so the browser sees a single origin,

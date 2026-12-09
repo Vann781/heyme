@@ -1,9 +1,15 @@
+import fs from 'node:fs';
+import path from 'node:path';
 import { Router } from 'express';
 import { config } from '../config.js';
 import { AppError } from '../middleware/errorHandler.js';
 import * as repo from '../db/heyme.js';
 import { getGoogleDriveService, parseDriveFolderId } from '../services/googleDrive.js';
-import { getEventIndexer } from '../services/eventIndexer.js';
+import { getEventIndexer, MODEL_TAG } from '../services/eventIndexer.js';
+import { isHeif, heifToJpeg, isProcessableImage } from '../utils/imageConverter.js';
+
+/** Small ONNX models served to signed-in organizers for browser-side indexing. */
+const BROWSER_MODELS = { 'detector.onnx': 'scrfd_500m.onnx', 'recognizer.onnx': 'mobilefacenet.onnx' };
 
 /** Proof-of-control marker name an organizer adds to their folder. */
 const markerFor = (event) => `heyme-verify-${String(event.id).slice(0, 8)}`;
@@ -227,6 +233,79 @@ router.post('/events/:eventId/index', async (req, res) => {
   const { accepted, reason } = getEventIndexer().start(event.id);
   if (!accepted) throw new AppError(reason, 409);
   res.status(202).json({ id: event.id, status: 'indexing' });
+});
+
+// =========================================================================
+// Browser-side indexing: the organizer's own device runs the face pipeline and
+// submits embeddings. The server never loads a model for this path.
+// =========================================================================
+
+/** GET /api/admin/models/:name — serve a small ONNX model to a signed-in organizer. */
+router.get('/models/:name', (req, res) => {
+  const file = BROWSER_MODELS[req.params.name];
+  if (!file) throw new AppError('Unknown model.', 404);
+  const full = path.join(config.modelsDir, file);
+  if (!fs.existsSync(full)) throw new AppError('Model not available on the server.', 503);
+  res.set('Cache-Control', 'private, max-age=86400');
+  res.type('application/octet-stream');
+  fs.createReadStream(full).pipe(res);
+});
+
+/** GET /api/admin/events/:eventId/drive/photos — the connected folder's image list. */
+router.get('/events/:eventId/drive/photos', async (req, res) => {
+  const event = await organizerEvent(req);
+  const source = await repo.getDriveSource(event.id);
+  if (!source) throw new AppError('Connect a Drive folder first.', 409);
+
+  const files = (await getGoogleDriveService().listPhotos(source.drive_folder_id)).filter(isProcessableImage);
+  res.json({ modelTag: MODEL_TAG, photos: files.map((f) => ({ id: f.id, name: f.name, mimeType: f.mimeType, size: f.size })) });
+});
+
+/**
+ * GET /api/admin/events/:eventId/drive/file/:fileId — stream one photo to the
+ * organizer's browser (HEIC converted to JPEG so the browser can decode it).
+ */
+router.get('/events/:eventId/drive/file/:fileId', async (req, res) => {
+  await organizerEvent(req);
+  const drive = getGoogleDriveService();
+  const { fileId } = req.params;
+
+  if (isHeif({ name: req.query.name })) {
+    const buf = await drive.downloadFileToBuffer(fileId, { maxBytes: config.image.maxHeicBytes });
+    res.type('image/jpeg').set('Cache-Control', 'private, no-store').send(await heifToJpeg(buf));
+    return;
+  }
+  res.set('Cache-Control', 'private, no-store');
+  (await drive.downloadFile(fileId)).pipe(res);
+});
+
+/**
+ * POST /api/admin/events/:eventId/index/browser — receive embeddings the browser
+ * computed. reset starts a fresh index; done marks the event ready.
+ * body: { reset?, done?, items?: [{ driveFileId, fileName, mimeType, faces: [{faceIndex, embedding, score}] }] }
+ */
+router.post('/events/:eventId/index/browser', async (req, res) => {
+  const event = await organizerEvent(req);
+  const { reset, done, items = [] } = req.body ?? {};
+
+  if (reset) {
+    await repo.clearEventPhotos(event.id);
+    await repo.setEventStatus(event.id, 'indexing');
+  }
+
+  for (const item of items) {
+    if (!item?.driveFileId) continue;
+    const [photo] = await repo.upsertPhotos(event.id, [
+      { id: item.driveFileId, name: item.fileName, mimeType: item.mimeType },
+    ]);
+    const faces = (item.faces ?? []).filter((f) => Array.isArray(f.embedding) && f.embedding.length === 512);
+    if (faces.length) {
+      await repo.insertFaces(event.id, photo.id, faces, { modelTag: MODEL_TAG, expiresAt: event.available_until ?? null });
+    }
+  }
+
+  if (done) await repo.setEventStatus(event.id, 'ready', { indexed_at: new Date().toISOString() });
+  res.json({ ok: true });
 });
 
 export default router;

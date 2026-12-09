@@ -107,6 +107,23 @@ export const api = {
     }),
   indexEvent: (eventId) => request(`/api/admin/events/${eventId}/index`, { method: 'POST' }),
 
+  // Browser-side indexing: the organizer's device runs the face pipeline.
+  drivePhotos: (eventId) => request(`/api/admin/events/${eventId}/drive/photos`),
+  submitBrowserIndex: (eventId, payload) =>
+    request(`/api/admin/events/${eventId}/index/browser`, {
+      method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(payload),
+    }),
+  modelBuffer: async (name) => {
+    const r = await fetch(`${API_URL}/api/admin/models/${name}`, { credentials: 'include' });
+    if (!r.ok) throw new ApiError('Could not load the face model.', r.status);
+    return r.arrayBuffer();
+  },
+  drivePhotoBlob: async (eventId, fileId, name) => {
+    const r = await fetch(`${API_URL}/api/admin/events/${eventId}/drive/file/${fileId}?name=${encodeURIComponent(name)}`, { credentials: 'include' });
+    if (!r.ok) throw new ApiError('Could not load a photo.', r.status);
+    return r.blob();
+  },
+
   // Platform super-admin.
   platformStats: () => request('/api/platform/stats'),
   platformOrgs: () => request('/api/platform/organizations'),
