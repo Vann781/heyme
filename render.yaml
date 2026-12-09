@@ -1,12 +1,12 @@
 # Render blueprint for HeyMe — two free-tier services on itadaki17.tech:
 #
-#   heyme      (static site) -> photos.itadaki17.tech      (frontend)
-#   heyme-api  (web service)  -> photos-api.itadaki17.tech  (backend, native Node)
+#   heyme      (static site) -> heyme.itadaki17.tech      (frontend)
+#   heyme-api  (web service)  -> heyme-api.itadaki17.tech  (backend, native Node)
 #
 # They are different ORIGINS but the SAME SITE (shared registrable domain
 # itadaki17.tech), so a SameSite=Lax cookie with Domain=.itadaki17.tech rides
 # along on cross-subdomain requests. The API returns CORS with credentials:true
-# and an explicit allowed origin of https://photos.itadaki17.tech (never "*").
+# and an explicit allowed origin of https://heyme.itadaki17.tech (never "*").
 #
 # Architecture: Supabase (Postgres + Auth) is reached over HTTPS with the
 # service-role key — there is NO Postgres connection string and NO SQLite here.
@@ -37,7 +37,7 @@ services:
     startCommand: npm start
     healthCheckPath: /api/health
     domains:
-      - photos-api.itadaki17.tech
+      - heyme-api.itadaki17.tech
 
     envVars:
       - key: NODE_VERSION
@@ -49,9 +49,9 @@ services:
 
       # ---- Cross-subdomain, same-site cookie + CORS ----
       - key: CORS_ORIGIN
-        value: https://photos.itadaki17.tech
+        value: https://heyme.itadaki17.tech
       - key: FRONTEND_URL
-        value: https://photos.itadaki17.tech
+        value: https://heyme.itadaki17.tech
       - key: COOKIE_SAMESITE
         value: lax
       - key: COOKIE_DOMAIN           # wired in utils/session.js cookieOptions()
@@ -94,7 +94,7 @@ services:
     buildCommand: cd frontend && npm install --include=dev && npm run build
     staticPublishPath: frontend/dist
     domains:
-      - photos.itadaki17.tech
+      - heyme.itadaki17.tech
 
     envVars:
       - key: NODE_VERSION
@@ -106,7 +106,7 @@ services:
         sync: false
       # The app calls the API on its own subdomain (no /api proxy in production).
       - key: VITE_API_URL
-        value: https://photos-api.itadaki17.tech
+        value: https://heyme-api.itadaki17.tech
 
     routes:
       # SPA fallback: client-side routes like /events/<id> serve the app shell.
