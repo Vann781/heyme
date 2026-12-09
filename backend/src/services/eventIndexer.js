@@ -42,7 +42,7 @@ export class EventIndexer {
     this.current = eventId;
     this.progress.set(eventId, { state: 'indexing', processed: 0, total: null, faces: 0 });
 
-    this.#run(eventId)
+    this.indexNow(eventId)
       .catch((err) => {
         console.error(`[index] event ${eventId} failed`, err);
         this.progress.set(eventId, { state: 'failed', error: err.message });
@@ -55,7 +55,8 @@ export class EventIndexer {
     return { accepted: true };
   }
 
-  async #run(eventId) {
+  /** Awaitable index run (used by the local indexer CLI and by start()). */
+  async indexNow(eventId) {
     const event = await repo.getEvent(eventId);
     if (!event) throw new AppError('Event not found', 404);
 

@@ -1,96 +1,71 @@
 /**
- * Indexes event photos into SQLite.
+ * Local indexer — run event photo processing on YOUR machine (real CPU) instead
+ * of the free server (0.1 CPU). Results go to the same Supabase, so the live
+ * site serves the search normally.
  *
- *   npm run index -- --list            show events and their status
- *   npm run index -- "Event name"      index one event
- *   npm run index -- --all             index every event that is not ready
- *   npm run index -- --all --force     re-index everything
+ *   npm run index -- --list            # list events + their ids
+ *   npm run index -- "My Event"        # index by title
+ *   npm run index -- <event-id>        # index by id
  *
- * Photos are downloaded, measured and discarded. Only metadata and face
- * embeddings are stored; the images stay in Google Drive.
+ * Needs backend/.env with SUPABASE_* and the Google service account configured,
+ * and the models downloaded (npm run models:download).
  */
-import { initDb } from '../src/db/database.js';
-import * as queries from '../src/db/queries.js';
-import { IndexingService } from '../src/services/indexing.js';
+import os from 'node:os';
 
-const args = process.argv.slice(2);
-const force = args.includes('--force');
-const all = args.includes('--all');
-const listOnly = args.includes('--list');
-const eventName = args.find((a) => !a.startsWith('--'));
+// Use the machine's cores (set BEFORE config loads, via dynamic import below).
+process.env.FACE_THREADS ||= String(Math.min(8, Math.max(1, os.cpus().length - 1)));
 
-const db = initDb();
-const indexing = new IndexingService({ db });
+const { getSupabase } = await import('../src/db/supabase.js');
+const { getEventIndexer } = await import('../src/services/eventIndexer.js');
 
-const duration = (ms) => {
-  const seconds = Math.round(ms / 1000);
-  return seconds < 60 ? `${seconds}s` : `${Math.floor(seconds / 60)}m ${seconds % 60}s`;
-};
+const arg = process.argv.slice(2).join(' ').trim();
+const db = getSupabase();
 
-console.log('Syncing events from Google Drive…');
-const sync = await indexing.syncEvents();
-console.log(`  ${sync.total} events (${sync.added} new)\n`);
+async function listEvents() {
+  const { data, error } = await db
+    .from('heyme_events')
+    .select('id, title, status')
+    .order('created_at', { ascending: false });
+  if (error) throw new Error(error.message);
+  if (!data.length) return console.log('No events yet. Create one in the dashboard first.');
+  console.log('\n  STATUS            ID                                    EVENT');
+  for (const e of data) console.log(`  ${e.status.padEnd(16)}  ${e.id}  ${e.title}`);
+  console.log('\nRun:  npm run index -- <id>');
+}
 
-const events = queries.listEvents(db);
+async function resolveEventId(input) {
+  if (/^[0-9a-f-]{36}$/i.test(input)) return input;
+  const { data } = await db.from('heyme_events').select('id').ilike('title', input).limit(1).maybeSingle();
+  return data?.id ?? null;
+}
 
-if (listOnly || (!eventName && !all)) {
-  const width = Math.max(...events.map((e) => e.name.length));
-  for (const event of events) {
-    const indexed = event.indexed_at ? ` indexed ${event.indexed_at.slice(0, 10)}` : '';
-    console.log(
-      `  ${event.name.padEnd(width)}  ${event.status.padEnd(9)}  ` +
-        `${String(event.photo_count).padStart(4)} photos${indexed}`,
-    );
-  }
-  if (!listOnly) console.log('\nPass an event name or --all to index.');
+if (!arg || arg === '--list') {
+  await listEvents();
   process.exit(0);
 }
 
-const targets = all
-  ? events.filter((e) => force || e.status !== 'ready')
-  : [queries.getEventByName(db, eventName)].filter(Boolean);
+const eventId = await resolveEventId(arg);
+if (!eventId) {
+  console.error(`No event matched "${arg}". Run:  npm run index -- --list`);
+  process.exit(1);
+}
 
-if (targets.length === 0) {
-  if (!all) {
-    console.error(`Event not found: "${eventName}"`);
-    console.error(`Available: ${events.map((e) => e.name).join(', ')}`);
-    process.exit(1);
-  }
-  console.log('Nothing to index — every event is already ready. Use --force to redo them.');
+const indexer = getEventIndexer();
+console.log(`Indexing with ${process.env.FACE_THREADS} threads on ${os.cpus().length} cores — much faster than the free server.\n`);
+
+const timer = setInterval(() => {
+  const p = indexer.progressFor(eventId);
+  if (p?.total != null) process.stdout.write(`\r  ${p.processed}/${p.total} photos · ${p.faces} faces · ${p.failed || 0} skipped    `);
+}, 400);
+
+try {
+  const stats = await indexer.indexNow(eventId);
+  clearInterval(timer);
+  console.log(`\n\n✓ Done — ${stats.processed} photos, ${stats.faces} faces, ${stats.failed} skipped.`);
+  console.log('The event is now "ready". Publish it in the dashboard to share the link.');
   process.exit(0);
+} catch (e) {
+  clearInterval(timer);
+  console.error(`\n\nFailed: ${e.message}`);
+  process.exit(1);
 }
-
-console.log(`Indexing ${targets.length} event(s)\n`);
-const totals = { photos: 0, faces: 0, failed: 0, ms: 0 };
-
-for (const target of targets) {
-  process.stdout.write(`  ${target.name}\n`);
-
-  const result = await indexing.indexEvent(target.id, {
-    onProgress: (p) => {
-      const done = p.processed + p.failed;
-      process.stdout.write(
-        `\r    ${String(done).padStart(4)}/${p.total} photos, ${p.faces} faces` +
-          `${p.failed ? `, ${p.failed} failed` : ''}   `,
-      );
-    },
-  });
-
-  process.stdout.write(
-    `\r    ${result.processed}/${result.total} photos, ${result.faces} faces in ` +
-      `${result.photosWithFaces} photos` +
-      `${result.failed ? `, ${result.failed} failed` : ''}` +
-      `${result.skippedUnsupported ? `, ${result.skippedUnsupported} non-images skipped` : ''}` +
-      `  (${duration(result.durationMs)})\n\n`,
-  );
-
-  totals.photos += result.processed;
-  totals.faces += result.faces;
-  totals.failed += result.failed;
-  totals.ms += result.durationMs;
-}
-
-console.log(
-  `Done: ${totals.photos} photos, ${totals.faces} faces` +
-    `${totals.failed ? `, ${totals.failed} failed` : ''} in ${duration(totals.ms)}.`,
-);
