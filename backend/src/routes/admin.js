@@ -1,6 +1,11 @@
 import { Router } from 'express';
 import { AppError } from '../middleware/errorHandler.js';
 import * as repo from '../db/heyme.js';
+import { getGoogleDriveService, parseDriveFolderId } from '../services/googleDrive.js';
+import { getEventIndexer } from '../services/eventIndexer.js';
+
+/** Proof-of-control marker name an organizer adds to their folder. */
+const markerFor = (event) => `heyme-verify-${String(event.id).slice(0, 8)}`;
 
 /**
  * Organizer routes (mounted at /api/admin for frontend compatibility). Any
@@ -33,19 +38,25 @@ async function organizerEvent(req) {
 router.get('/events', async (req, res) => {
   const org = await callerOrg(req);
   const events = await repo.listEventsForOrg(org.id);
+  const indexer = getEventIndexer();
 
   const withCounts = await Promise.all(
-    events.map(async (event) => ({
-      id: event.id,
-      name: event.title,
-      status: event.status,
-      eventDate: event.event_date,
-      availableUntil: event.available_until,
-      photoCount: await repo.countPhotos(event.id),
-      faceCount: await repo.countFaces(event.id),
-    })),
+    events.map(async (event) => {
+      const source = await repo.getDriveSource(event.id);
+      return {
+        id: event.id,
+        name: event.title,
+        status: event.status,
+        eventDate: event.event_date,
+        availableUntil: event.available_until,
+        photoCount: await repo.countPhotos(event.id),
+        faceCount: await repo.countFaces(event.id),
+        drive: source ? { connected: true, verified: source.control_verified } : { connected: false },
+        progress: indexer.progressFor(event.id),
+      };
+    }),
   );
-  res.json({ organization: { id: org.id, name: org.name }, events: withCounts });
+  res.json({ organization: { id: org.id, name: org.name }, events: withCounts, busyWith: indexer.busyWith });
 });
 
 /** POST /api/admin/events — create an event. */
@@ -84,17 +95,73 @@ router.post('/events/:eventId/members', async (req, res) => {
   res.status(201).json({ ok: true });
 });
 
+/** GET /api/admin/drive/service-account — the email organizers share folders with. */
+router.get('/drive/service-account', async (req, res) => {
+  const email = await getGoogleDriveService().getServiceAccountEmail();
+  res.json({ email });
+});
+
 /**
- * POST /api/admin/events/:eventId/index — start indexing.
- * Pending the organizer-local indexer + Drive connection; returns a clear state
- * rather than pretending to index. Wired in the indexing phase.
+ * POST /api/admin/events/:eventId/drive — connect a Drive folder.
+ * Confirms the service account can read it, then verifies the organizer controls
+ * it: either an owner email matches the signed-in organizer (frictionless), or a
+ * proof-of-control marker must be added (returned for the UI to instruct).
  */
+router.post('/events/:eventId/drive', async (req, res) => {
+  const event = await organizerEvent(req);
+  const folderId = parseDriveFolderId(req.body?.folderUrl);
+  if (!folderId) throw new AppError('Paste the Google Drive folder link.', 400);
+
+  const drive = getGoogleDriveService();
+  const info = await drive.getFolderInfo(folderId); // throws 403 if not shared
+
+  const ownsIt = Boolean(req.user.email) && info.owners.includes(req.user.email.toLowerCase());
+  await repo.upsertDriveSource(event.id, {
+    folderId,
+    folderUrl: req.body.folderUrl,
+    controlVerified: ownsIt,
+  });
+
+  if (ownsIt) {
+    await repo.setEventStatus(event.id, 'source_connected');
+    res.json({ verified: true, folder: { name: info.name } });
+    return;
+  }
+
+  // Can't confirm ownership (e.g. a shared drive) — require a control marker.
+  res.json({
+    verified: false,
+    folder: { name: info.name },
+    marker: markerFor(event),
+    instructions: `Create an empty folder named "${markerFor(event)}" inside this Drive folder, then verify.`,
+  });
+});
+
+/** POST /api/admin/events/:eventId/drive/verify — confirm the control marker. */
+router.post('/events/:eventId/drive/verify', async (req, res) => {
+  const event = await organizerEvent(req);
+  const source = await repo.getDriveSource(event.id);
+  if (!source) throw new AppError('Connect a Drive folder first.', 400);
+
+  const found = await getGoogleDriveService().folderHasItemNamed(source.drive_folder_id, markerFor(event));
+  if (!found) {
+    throw new AppError(`Could not find "${markerFor(event)}" in the folder yet. Add it, then try again.`, 400);
+  }
+  await repo.setDriveControlVerified(event.id, true);
+  await repo.setEventStatus(event.id, 'source_connected');
+  res.json({ verified: true });
+});
+
+/** POST /api/admin/events/:eventId/index — index the connected folder. */
 router.post('/events/:eventId/index', async (req, res) => {
-  await organizerEvent(req);
-  throw new AppError(
-    'Indexing runs in the organizer indexer and needs a connected Drive folder. Not yet available.',
-    501,
-  );
+  const event = await organizerEvent(req);
+  const source = await repo.getDriveSource(event.id);
+  if (!source || !source.control_verified) {
+    throw new AppError('Connect and verify a Drive folder before processing photos.', 409);
+  }
+  const { accepted, reason } = getEventIndexer().start(event.id);
+  if (!accepted) throw new AppError(reason, 409);
+  res.status(202).json({ id: event.id, status: 'indexing' });
 });
 
 export default router;

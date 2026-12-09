@@ -48,6 +48,18 @@ export function isValidDriveId(id) {
   return typeof id === 'string' && DRIVE_ID_PATTERN.test(id);
 }
 
+/** Pulls a folder id out of a pasted Drive link (or a raw id). */
+export function parseDriveFolderId(input) {
+  if (!input) return null;
+  const s = String(input).trim();
+  if (isValidDriveId(s) && !s.includes('/')) return s;
+  const m =
+    s.match(/\/folders\/([A-Za-z0-9_-]{10,})/) || s.match(/[?&]id=([A-Za-z0-9_-]{10,})/);
+  if (m) return m[1];
+  const seg = s.split(/[/?#]/).find((p) => isValidDriveId(p));
+  return seg ?? null;
+}
+
 /**
  * All Google Drive access lives here. Nothing outside this service knows about
  * the Drive API, and no Drive URL or credential ever leaves it.
@@ -73,16 +85,13 @@ export class GoogleDriveService {
     return JSON.parse(fs.readFileSync(this.keyFile, 'utf8'));
   }
 
-  /** Fails fast with an actionable message instead of a raw Google error. */
-  assertConfigured() {
-    if (!this.rootFolderId) {
-      throw new AppError('GOOGLE_DRIVE_ROOT_FOLDER_ID is not set in backend/.env', 500);
-    }
-    if (!isValidDriveId(this.rootFolderId)) {
-      throw new AppError('GOOGLE_DRIVE_ROOT_FOLDER_ID does not look like a Drive folder ID', 500);
-    }
+  /**
+   * Checks the service-account key is present. This is all the multi-tenant
+   * flow needs — each event registers its own folder, so there is no single
+   * root folder to configure.
+   */
+  assertCredentials() {
     if (this.keyJson) return; // supplied through the environment
-
     if (!this.keyFile) {
       throw new AppError(
         'Set GOOGLE_SERVICE_ACCOUNT_JSON, or GOOGLE_SERVICE_ACCOUNT_KEY_FILE pointing at the key',
@@ -94,10 +103,21 @@ export class GoogleDriveService {
     }
   }
 
+  /** Legacy single-tenant check: also requires a configured root folder. */
+  assertConfigured() {
+    this.assertCredentials();
+    if (!this.rootFolderId) {
+      throw new AppError('GOOGLE_DRIVE_ROOT_FOLDER_ID is not set in backend/.env', 500);
+    }
+    if (!isValidDriveId(this.rootFolderId)) {
+      throw new AppError('GOOGLE_DRIVE_ROOT_FOLDER_ID does not look like a Drive folder ID', 500);
+    }
+  }
+
   async getClient() {
     if (this.drive) return this.drive;
 
-    this.assertConfigured();
+    this.assertCredentials();
     const auth = new google.auth.GoogleAuth({
       credentials: this.#credentials(),
       scopes: DRIVE_SCOPES,
@@ -224,6 +244,54 @@ export class GoogleDriveService {
       if (err?.status === 404 || err?.code === 404) return false;
       throw err;
     }
+  }
+
+  /**
+   * Folder metadata including owners — used to verify an organizer controls a
+   * folder, not merely that the service account can read it. Throws a clear,
+   * participant-safe error when the folder is not shared with the account.
+   */
+  async getFolderInfo(folderId) {
+    if (!isValidDriveId(folderId)) {
+      throw new AppError('That does not look like a Google Drive folder link.', 400);
+    }
+    const drive = await this.getClient();
+    try {
+      const { data } = await drive.files.get({
+        fileId: folderId,
+        fields: 'id, name, mimeType, driveId, owners(emailAddress)',
+        supportsAllDrives: true,
+      });
+      if (data.mimeType !== FOLDER_MIME_TYPE) {
+        throw new AppError('That link is not a folder. Share the event folder itself.', 400);
+      }
+      return {
+        id: data.id,
+        name: data.name,
+        owners: (data.owners ?? []).map((o) => (o.emailAddress ?? '').toLowerCase()).filter(Boolean),
+        sharedDrive: Boolean(data.driveId),
+      };
+    } catch (err) {
+      if (err instanceof AppError) throw err;
+      if (err?.status === 404 || err?.code === 404) {
+        throw new AppError(
+          'The HeyMe service account cannot see that folder yet. Share it as Viewer first, then try again.',
+          403,
+        );
+      }
+      throw err;
+    }
+  }
+
+  /** True when the folder directly contains an item with this exact name. */
+  async folderHasItemNamed(folderId, name) {
+    if (!isValidDriveId(folderId)) return false;
+    const safe = String(name).replace(/['\\]/g, '');
+    const files = await this.#listAll(
+      `'${folderId}' in parents and name = '${safe}' and trashed = false`,
+      'id, name',
+    );
+    return files.length > 0;
   }
 
   /** Raw file contents as a readable stream. */

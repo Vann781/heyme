@@ -17,7 +17,7 @@ Single source of truth for the ITADAKI 17 platform transformation. Updated after
 - **Tests: 52/52 green** (serial), incl. a live integration suite (auth exchange, cross-tenant/IDOR, unpublished-event hiding) that skips without credentials.
 
 ## ⛔ Not working yet (needs more work / your input)
-- **Photo indexing & search results** — needs the Google **Drive service account + a test folder**; the organizer-local indexer that writes `heyme_face_index` is not built yet (legacy SQLite indexing pipeline in `services/indexing.js` is retained to port from).
+- **Photo indexing & search results** — code is built (`eventIndexer.js` + Drive-connect with control verification), but needs a live Google **Drive service account (Drive API enabled) + a test folder shared with it** to run end-to-end.
 - **UI flows pending**: organizer Drive-connect wizard, participant invite/consent/verification screens, super-admin console, restyle to the reference mockups.
 - **Release gates (D3 licensing, D4 verification)** remain — automated biometric search stays restricted.
 - **Not deployed**; migrations applied but app not yet running on Render.
@@ -51,8 +51,8 @@ Single source of truth for the ITADAKI 17 platform transformation. Updated after
 | 1 | Repository audit | ✅ `docs/CURRENT_SYSTEM_AUDIT.md` written |
 | 2 | Privacy foundation (data classification, retention `expires_at`, cleanup, cache policy) | 🟡 schema-level retention done (`0002`,`0005`); policy docs done (`PRIVACY_AND_RETENTION`, `BROWSER_CACHE_POLICY`); enforcement code not built |
 | 3 | Auth & multi-tenancy (orgs, memberships, event authz, DB isolation) | ✅ **DONE + VERIFIED LIVE** — Supabase Auth (Google) → backend token verify → httpOnly cookie; `db/heyme.js` data layer; multi-tenant orgs/events/members; routes migrated; **52/52 tests green** incl. live integration (IDOR, cross-tenant). Backend boots clean on Supabase (SQLite removed from runtime). |
-| 4 | Organizer experience (event wizard, Drive integration, access, publish) | 🟡 create event + publish + add-member endpoints done & AdminPage rewired; **Drive connect + indexing trigger pending** (needs Drive service account); full wizard UI pending |
-| 5 | Local indexing (extract indexer, **RAM reduction**, resumable jobs, benchmarks) | 🟡 **RAM reduction DONE** (concurrency/prefetch/stream-to-temp/pixel-cap/HEIC-cap/temp-sweep knobs; 76/0 tests pass); benchmark harness built, matrix unfilled (needs real photos); job tables exist; indexer extraction not done |
+| 4 | Organizer experience (event wizard, Drive integration, access, publish) | 🟡 create/publish/add-member done; **Drive connect + folder-CONTROL verification done** (owner-match or proof-of-control marker, `getFolderInfo`/`folderHasItemNamed`); AdminPage has the connect→verify→process UI. Needs a live Drive service account to run end-to-end. |
+| 5 | Local indexing (extract indexer, **RAM reduction**, resumable jobs, benchmarks) | 🟡 RAM reduction done; **`services/eventIndexer.js` built** — indexes a connected, control-verified Drive folder into `heyme_event_photos` + `heyme_face_index`, one event at a time, memory-bounded. Runs server-side (move off Render's 512 MB for `large`, or use small). Resumable job-lease system + benchmarks on real photos still pending. |
 | 6 | Participant experience (invites, consent, verification, camera, gallery, delivery) | 🟡 sign-in (Supabase/Google) wired; events list/search/results pages rewired to new API; camera capture reused; **search runs once an event is indexed** (needs Drive); invite/consent/verification UI pending |
 | 7 | Free-tier sustainability (quotas, cleanup, usage tracking) | 🟡 `usage_quotas` table + cleanup exist; enforcement code + limits doc (agent C) pending |
 | 8 | Platform administration (super-admin, emergency flags) | 🟡 `platform_settings` + `is_platform_admin` exist; UI/endpoints not built |

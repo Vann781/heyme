@@ -223,6 +223,53 @@ export async function publishEvent(eventId, { availabilityDays = 15 } = {}) {
   });
 }
 
+// --- drive sources ---------------------------------------------------------
+
+export async function upsertDriveSource(eventId, { folderId, folderUrl = null, controlVerified = false }) {
+  const db = getSupabase();
+  return unwrap(
+    await db
+      .from('heyme_drive_sources')
+      .upsert(
+        {
+          event_id: eventId,
+          drive_folder_id: folderId,
+          folder_url: folderUrl,
+          control_verified: controlVerified,
+          verified_at: controlVerified ? new Date().toISOString() : null,
+        },
+        { onConflict: 'event_id' },
+      )
+      .select()
+      .single(),
+    'upsertDriveSource',
+  );
+}
+
+export async function getDriveSource(eventId) {
+  const db = getSupabase();
+  const { data, error } = await db
+    .from('heyme_drive_sources')
+    .select('*')
+    .eq('event_id', eventId)
+    .maybeSingle();
+  if (error) throw new Error(`getDriveSource: ${error.message}`);
+  return data;
+}
+
+export async function setDriveControlVerified(eventId, verified) {
+  const db = getSupabase();
+  return unwrap(
+    await db
+      .from('heyme_drive_sources')
+      .update({ control_verified: verified, verified_at: verified ? new Date().toISOString() : null })
+      .eq('event_id', eventId)
+      .select()
+      .single(),
+    'setDriveControlVerified',
+  );
+}
+
 // --- photos ----------------------------------------------------------------
 
 /** Bulk-insert photo metadata, ignoring ones already recorded for the event. */

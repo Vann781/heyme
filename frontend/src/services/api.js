@@ -84,6 +84,14 @@ export const api = {
       body: JSON.stringify({ title, eventDate }),
     }),
   publishEvent: (eventId) => request(`/api/admin/events/${eventId}/publish`, { method: 'POST' }),
+  driveServiceAccount: () => request('/api/admin/drive/service-account'),
+  connectDrive: (eventId, folderUrl) =>
+    request(`/api/admin/events/${eventId}/drive`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ folderUrl }),
+    }),
+  verifyDrive: (eventId) => request(`/api/admin/events/${eventId}/drive/verify`, { method: 'POST' }),
   addEventMember: (eventId, email) =>
     request(`/api/admin/events/${eventId}/members`, {
       method: 'POST',
