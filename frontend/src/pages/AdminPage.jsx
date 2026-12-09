@@ -1,19 +1,21 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { Link } from 'react-router-dom';
+import { QRCodeSVG } from 'qrcode.react';
 import { api } from '../services/api.js';
-import { Button, Notice, Screen, Spinner } from '../components/Screen.jsx';
+import { useAuth } from '../hooks/useAuth.jsx';
+import { Button, Badge, Notice, Spinner, Logo, Blob, Spark } from '../components/ui.jsx';
 
-const STATUS_TEXT = {
+const STATUS = {
   draft: 'Draft',
   source_connected: 'Drive connected',
-  indexing: 'Processing photos',
+  indexing: 'Processing',
   ready: 'Ready to publish',
-  published: 'Published',
-  archived: 'Archived',
+  published: 'Live',
   expired: 'Expired',
+  failed: 'Failed',
 };
 
 export function AdminPage() {
+  const { user, signOut } = useAuth();
   const [org, setOrg] = useState(null);
   const [events, setEvents] = useState([]);
   const [busyWith, setBusyWith] = useState(null);
@@ -22,12 +24,10 @@ export function AdminPage() {
   const [loading, setLoading] = useState(true);
   const [title, setTitle] = useState('');
   const [creating, setCreating] = useState(false);
-
-  // Per-event Drive-connect UI state.
-  const [connectFor, setConnectFor] = useState(null);
+  const [open, setOpen] = useState(null); // eventId whose panel is open
   const [folderUrl, setFolderUrl] = useState('');
-  const [connectResult, setConnectResult] = useState({}); // { [eventId]: {marker, instructions} }
-  const [acting, setActing] = useState(null);
+  const [pending, setPending] = useState({});
+  const [copied, setCopied] = useState(null);
   const timer = useRef(null);
 
   const refresh = useCallback(async () => {
@@ -37,8 +37,8 @@ export function AdminPage() {
       setEvents(data.events);
       setBusyWith(data.busyWith);
       setError(null);
-    } catch (err) {
-      setError(err.message);
+    } catch (e) {
+      setError(e.message);
     } finally {
       setLoading(false);
     }
@@ -50,164 +50,175 @@ export function AdminPage() {
     return () => clearTimeout(timer.current);
   }, [refresh]);
 
-  // Poll while something is processing.
   useEffect(() => {
     if (!busyWith) return undefined;
     timer.current = setTimeout(refresh, 3000);
     return () => clearTimeout(timer.current);
   }, [busyWith, events, refresh]);
 
-  async function run(label, fn) {
-    setActing(label);
+  async function run(fn) {
     setError(null);
-    try {
-      await fn();
-      await refresh();
-    } catch (err) {
-      setError(err.message);
-    } finally {
-      setActing(null);
-    }
+    try { await fn(); await refresh(); } catch (e) { setError(e.message); }
   }
 
   async function createEvent(e) {
     e.preventDefault();
     if (!title.trim()) return;
     setCreating(true);
-    try {
-      await api.createEvent(title.trim());
-      setTitle('');
-      await refresh();
-    } catch (err) {
-      setError(err.message);
-    } finally {
-      setCreating(false);
-    }
+    try { await api.createEvent(title.trim()); setTitle(''); await refresh(); }
+    catch (err) { setError(err.message); }
+    finally { setCreating(false); }
   }
 
   async function connect(eventId) {
-    setError(null);
     try {
       const res = await api.connectDrive(eventId, folderUrl);
-      if (res.verified) {
-        setConnectFor(null);
-        setFolderUrl('');
-        await refresh();
-      } else {
-        setConnectResult((m) => ({ ...m, [eventId]: res }));
-      }
-    } catch (err) {
-      setError(err.message);
-    }
+      if (res.verified) { setFolderUrl(''); await refresh(); }
+      else setPending((m) => ({ ...m, [eventId]: res }));
+    } catch (e) { setError(e.message); }
   }
 
+  function copy(url, id) {
+    navigator.clipboard?.writeText(url);
+    setCopied(id);
+    setTimeout(() => setCopied(null), 1500);
+  }
+
+  const totalPhotos = events.reduce((n, e) => n + (e.photoCount || 0), 0);
+  const livePhotos = events.filter((e) => e.status === 'published').length;
+
   return (
-    <Screen
-      width="wide"
-      title="Your events"
-      subtitle={org ? org.name : 'Create an event, connect its Google Drive photos, then publish.'}
-      back={<Link to="/events" className="text-sm text-muted hover:text-ink">Participant view</Link>}
-    >
-      <form onSubmit={createEvent} className="flex gap-3">
-        <input
-          value={title}
-          onChange={(e) => setTitle(e.target.value)}
-          placeholder="New event name"
-          className="min-w-0 flex-1 rounded-md border border-line-strong bg-surface px-3 py-2 text-[15px] outline-none focus:border-muted"
-        />
-        <Button type="submit" disabled={creating || !title.trim()}>
-          {creating ? 'Adding…' : 'Create event'}
-        </Button>
-      </form>
+    <div className="relative min-h-screen overflow-hidden">
+      <Blob className="-right-24 -top-10 h-80 w-80" color="var(--color-grape-soft)" />
 
-      {saEmail && (
-        <p className="mt-4 text-sm text-muted">
-          Share each event's Drive folder (as <span className="text-ink">Viewer</span>) with{' '}
-          <span className="select-all font-medium text-ink">{saEmail}</span>
-        </p>
-      )}
+      <header className="relative z-10 mx-auto flex max-w-6xl items-center justify-between px-5 py-5 sm:px-8">
+        <Logo className="h-8" />
+        <div className="flex items-center gap-4 text-sm font-semibold text-ink-soft">
+          <a href="/" className="hover:text-ink">Participant view</a>
+          <button onClick={signOut} className="hover:text-ink">Sign out</button>
+        </div>
+      </header>
 
-      {error && <div className="mt-5"><Notice tone="warning">{error}</Notice></div>}
-      {loading && <p className="mt-6 flex items-center gap-2.5 text-[15px] text-muted"><Spinner /> Loading</p>}
-      {!loading && events.length === 0 && (
-        <p className="mt-8 text-[15px] text-ink-soft">No events yet. Create your first one above.</p>
-      )}
+      <main className="relative z-10 mx-auto max-w-6xl px-5 pb-24 sm:px-8">
+        <h1 className="title text-[clamp(2rem,5vw,3rem)] text-ink">Organizer Dashboard 👋</h1>
+        <p className="mt-1 text-[15px] text-ink-soft">Create events, share the link, and let everyone find their photos instantly.</p>
 
-      <ul className="-mx-3 mt-6">
-        {events.map((event) => {
-          const pending = connectResult[event.id];
-          return (
-            <li key={event.id} className="border-b border-line last:border-b-0 px-3 py-4">
-              <div className="flex items-center gap-4">
-                <div className="min-w-0 flex-1">
-                  <p className="truncate text-[15px]">{event.name}</p>
-                  <p className="mt-0.5 text-sm text-muted">
-                    {STATUS_TEXT[event.status] ?? event.status}
-                    {event.photoCount > 0 && <> · {event.photoCount} photos, {event.faceCount} faces</>}
-                    {event.status === 'indexing' && event.progress?.total != null && (
-                      <> · {event.progress.processed}/{event.progress.total}</>
-                    )}
-                  </p>
-                </div>
+        {/* Stat cards */}
+        <div className="mt-7 grid gap-4 sm:grid-cols-3">
+          <form onSubmit={createEvent} className="card p-5 sm:col-span-1">
+            <div className="title-sm text-lg text-ink">➕ Create event</div>
+            <input value={title} onChange={(e) => setTitle(e.target.value)} placeholder="Event name"
+              className="mt-3 w-full rounded-full border-[1.5px] border-line-strong bg-page px-4 py-2.5 text-sm outline-none focus:border-accent" />
+            <Button type="submit" disabled={creating || !title.trim()} className="mt-3 w-full px-4 py-2.5 text-sm">
+              {creating ? 'Adding…' : 'Create'}
+            </Button>
+          </form>
+          <Stat emoji="🎟️" label="Live events" value={livePhotos} sub={`${events.length} total`} />
+          <Stat emoji="🖼️" label="Total photos" value={totalPhotos.toLocaleString()} sub="across all events" />
+        </div>
 
-                <div className="flex shrink-0 items-center gap-2">
-                  {!event.drive?.connected && event.status !== 'published' && (
-                    <Button variant="secondary" type="button" className="px-3 py-1.5 text-sm"
-                      onClick={() => { setConnectFor(connectFor === event.id ? null : event.id); setFolderUrl(''); }}>
-                      Connect Drive
-                    </Button>
-                  )}
-                  {event.drive?.verified && !['indexing', 'ready', 'published'].includes(event.status) && (
-                    <Button variant="secondary" type="button" className="px-3 py-1.5 text-sm"
-                      disabled={busyWith !== null || acting === `idx-${event.id}`}
-                      onClick={() => run(`idx-${event.id}`, () => api.indexEvent(event.id))}>
-                      Process photos
-                    </Button>
-                  )}
-                  {event.status === 'ready' && (
-                    <Button variant="secondary" type="button" className="px-3 py-1.5 text-sm"
-                      onClick={() => run(`pub-${event.id}`, () => api.publishEvent(event.id))}>
-                      Publish
-                    </Button>
-                  )}
-                  {event.status === 'indexing' && <Spinner />}
-                  {event.status === 'published' && <span className="text-sm text-muted">Live</span>}
-                </div>
-              </div>
+        {saEmail && (
+          <p className="mt-5 text-sm text-muted">
+            Share each event's Drive folder (as <span className="text-ink">Viewer</span>) with{' '}
+            <span className="select-all font-semibold text-ink">{saEmail}</span>
+          </p>
+        )}
+        {error && <div className="mt-5"><Notice tone="warning">{error}</Notice></div>}
+        {loading && <p className="mt-6 flex items-center gap-2.5 text-muted"><Spinner /> Loading</p>}
 
-              {connectFor === event.id && (
-                <div className="mt-3 rounded-md border border-line bg-surface p-3">
-                  <div className="flex gap-2">
-                    <input
-                      value={folderUrl}
-                      onChange={(e) => setFolderUrl(e.target.value)}
-                      placeholder="Paste the Google Drive folder link"
-                      className="min-w-0 flex-1 rounded-md border border-line-strong bg-page px-3 py-2 text-sm outline-none focus:border-muted"
-                    />
-                    <Button type="button" className="px-3 py-1.5 text-sm" onClick={() => connect(event.id)}>
-                      Connect
-                    </Button>
-                  </div>
-                  {pending && (
-                    <div className="mt-3 text-sm text-ink-soft">
-                      <p>{pending.instructions}</p>
-                      <Button variant="secondary" type="button" className="mt-2 px-3 py-1.5 text-sm"
-                        onClick={() => run(`ver-${event.id}`, async () => { await api.verifyDrive(event.id); setConnectFor(null); })}>
-                        I've added it — verify
-                      </Button>
+        {/* Events */}
+        <h2 className="title-sm mt-10 text-xl text-ink">📅 Your events</h2>
+        {!loading && events.length === 0 && <p className="mt-4 text-[15px] text-ink-soft">No events yet — create your first one above.</p>}
+
+        <ul className="mt-4 space-y-3">
+          {events.map((event) => {
+            const p = pending[event.id];
+            const isOpen = open === event.id;
+            return (
+              <li key={event.id} className="card overflow-hidden">
+                <div className="flex flex-wrap items-center gap-4 p-4">
+                  <div className="grid h-12 w-12 place-items-center rounded-xl bg-gradient-to-br from-[#6ea8ff] to-[#8b7ff0] text-xl">🎉</div>
+                  <div className="min-w-0 flex-1">
+                    <div className="flex items-center gap-2">
+                      <p className="truncate text-[15px] font-bold text-ink">{event.name}</p>
+                      <Badge status={event.status}>{STATUS[event.status] ?? event.status}</Badge>
                     </div>
-                  )}
+                    <p className="mt-0.5 text-sm text-muted">
+                      {event.photoCount > 0 ? <>{event.photoCount} photos · {event.faceCount} faces</> : 'No photos yet'}
+                      {event.status === 'indexing' && event.progress?.total != null && <> · {event.progress.processed}/{event.progress.total}</>}
+                    </p>
+                  </div>
+                  <div className="flex shrink-0 items-center gap-2">
+                    {!event.drive?.connected && event.status !== 'published' && (
+                      <Button variant="ghost" className="px-4 py-2 text-sm" onClick={() => { setOpen(isOpen ? null : event.id); setFolderUrl(''); }}>Connect Drive</Button>
+                    )}
+                    {event.drive?.verified && !['indexing', 'ready', 'published'].includes(event.status) && (
+                      <Button variant="ghost" className="px-4 py-2 text-sm" disabled={busyWith !== null} onClick={() => run(() => api.indexEvent(event.id))}>Process photos</Button>
+                    )}
+                    {event.status === 'indexing' && <Spinner />}
+                    {event.status === 'ready' && <Button className="px-4 py-2 text-sm" onClick={() => run(() => api.publishEvent(event.id))}>Publish ✨</Button>}
+                    {event.status === 'published' && <Button variant="ghost" className="px-4 py-2 text-sm" onClick={() => setOpen(isOpen ? null : event.id)}>🔗 Share</Button>}
+                  </div>
                 </div>
-              )}
-            </li>
-          );
-        })}
-      </ul>
 
-      <p className="mt-10 max-w-lg text-sm leading-relaxed text-muted">
-        Photos stay in your Google Drive. HeyMe reads the connected folder to find faces, keeps only
-        the face data, and never copies your albums.
-      </p>
-    </Screen>
+                {/* Connect Drive panel */}
+                {isOpen && !event.drive?.connected && (
+                  <div className="border-t border-line bg-page/60 p-4">
+                    <div className="flex flex-col gap-2 sm:flex-row">
+                      <input value={folderUrl} onChange={(e) => setFolderUrl(e.target.value)} placeholder="Paste the Google Drive folder link"
+                        className="min-w-0 flex-1 rounded-full border-[1.5px] border-line-strong bg-surface px-4 py-2.5 text-sm outline-none focus:border-accent" />
+                      <Button className="px-5 py-2.5 text-sm" onClick={() => connect(event.id)}>Connect</Button>
+                    </div>
+                    {p && (
+                      <div className="mt-3 text-sm text-ink-soft">
+                        <p>📁 {p.instructions}</p>
+                        <Button variant="ghost" className="mt-2 px-4 py-2 text-sm" onClick={() => run(async () => { await api.verifyDrive(event.id); setOpen(null); })}>I've added it — verify</Button>
+                      </div>
+                    )}
+                  </div>
+                )}
+
+                {/* Share panel */}
+                {isOpen && event.status === 'published' && event.shareUrl && (
+                  <div className="flex flex-wrap items-center gap-6 border-t border-line bg-page/60 p-5">
+                    <div className="rounded-2xl bg-white p-3 shadow-sm">
+                      <QRCodeSVG value={event.shareUrl} size={108} bgColor="#ffffff" fgColor="#16141b" level="M" />
+                    </div>
+                    <div className="min-w-0 flex-1">
+                      <p className="title-sm text-ink">Share this event</p>
+                      <p className="mt-1 text-sm text-muted">Anyone with this link can find their own photos.</p>
+                      <div className="mt-3 flex max-w-md items-center gap-2 rounded-full border border-line bg-surface px-4 py-2">
+                        <span className="min-w-0 flex-1 truncate text-sm text-ink-soft">{event.shareUrl}</span>
+                      </div>
+                      <div className="mt-3 flex gap-2">
+                        <Button className="px-5 py-2 text-sm" onClick={() => copy(event.shareUrl, event.id)}>{copied === event.id ? 'Copied! ✓' : '📋 Copy link'}</Button>
+                        <Button as="a" variant="ghost" href={event.shareUrl} target="_blank" rel="noreferrer" className="px-5 py-2 text-sm">Preview →</Button>
+                      </div>
+                    </div>
+                  </div>
+                )}
+              </li>
+            );
+          })}
+        </ul>
+
+        <p className="mt-10 max-w-lg text-sm leading-relaxed text-muted">
+          Photos stay in your Google Drive. HeyMe reads the connected folder to find faces, keeps only
+          face data (which expires with the event), and never copies your albums.
+        </p>
+      </main>
+    </div>
+  );
+}
+
+function Stat({ emoji, label, value, sub }) {
+  return (
+    <div className="card relative p-5">
+      <Spark className="absolute right-4 top-4 h-4 w-4 opacity-60" />
+      <div className="text-2xl">{emoji}</div>
+      <div className="title mt-2 text-3xl text-ink">{value}</div>
+      <div className="text-sm font-semibold text-ink-soft">{label}</div>
+      <div className="text-xs text-muted">{sub}</div>
+    </div>
   );
 }

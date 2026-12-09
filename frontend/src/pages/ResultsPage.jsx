@@ -1,144 +1,144 @@
-import { useEffect, useState } from 'react';
-import { Link, useParams } from 'react-router-dom';
+import { useEffect, useRef, useState } from 'react';
+import { useParams } from 'react-router-dom';
 import { api } from '../services/api.js';
-import { Button, Notice, Screen, Spinner } from '../components/Screen.jsx';
+import { Button, Spinner, Logo, Squiggle, Spark, Blob } from '../components/ui.jsx';
+
+function useCountdown(expiresAt) {
+  const [left, setLeft] = useState('');
+  useEffect(() => {
+    if (!expiresAt) return undefined;
+    const tick = () => {
+      const ms = new Date(expiresAt) - new Date();
+      if (ms <= 0) return setLeft('expired');
+      const m = Math.floor(ms / 60000);
+      const s = Math.floor((ms % 60000) / 1000);
+      setLeft(`${m}:${String(s).padStart(2, '0')}`);
+    };
+    tick();
+    const id = setInterval(tick, 1000);
+    return () => clearInterval(id);
+  }, [expiresAt]);
+  return left;
+}
 
 export function ResultsPage() {
   const { searchId } = useParams();
   const [results, setResults] = useState(null);
   const [error, setError] = useState(null);
   const [viewing, setViewing] = useState(null);
+  const downloadFrame = useRef(null);
+  const left = useCountdown(results?.expiresAt);
 
   useEffect(() => {
-    api
-      .results(searchId)
-      .then(setResults)
-      .catch((err) => setError(err.message));
+    api.results(searchId).then(setResults).catch((e) => setError(e.message));
   }, [searchId]);
+
+  function downloadAll() {
+    if (!results) return;
+    results.photos.forEach((p, i) => {
+      setTimeout(() => {
+        const a = document.createElement('a');
+        a.href = api.downloadUrl(searchId, p.id);
+        a.download = '';
+        document.body.appendChild(a);
+        a.click();
+        a.remove();
+      }, i * 400);
+    });
+  }
 
   if (error) {
     return (
-      <Screen title="Your photos">
-        <Notice tone="warning">{error}</Notice>
-        <p className="mt-6">
-          <Link to="/events" className="text-[15px] text-accent hover:underline">
-            Back to events
-          </Link>
-        </p>
-      </Screen>
+      <Shell>
+        <h1 className="title text-3xl text-ink">This link has expired</h1>
+        <p className="mt-3 max-w-sm text-[15px] text-ink-soft">{error}</p>
+        <Button as="link" to="/" className="mt-7">Find my photos again</Button>
+      </Shell>
     );
   }
-
-  if (!results) {
-    return (
-      <Screen title="Your photos">
-        <p className="flex items-center gap-2.5 text-[15px] text-muted">
-          <Spinner /> Loading
-        </p>
-      </Screen>
-    );
-  }
+  if (!results) return <Shell><Spinner className="h-10 w-10" /><p className="mt-4 text-muted">Loading your photos…</p></Shell>;
 
   const { photos, event } = results;
 
   if (photos.length === 0) {
     return (
-      <Screen
-        title="No photos found"
-        subtitle={event.name}
-        back={
-          <Link to="/events" className="text-sm text-muted hover:text-ink">
-            Events
-          </Link>
-        }
-      >
-        <div className="max-w-md">
-          <p className="text-[15px] leading-relaxed text-ink-soft">
-            We compared your selfies against every face in this event and none of them matched. That
-            usually means you are not in these particular photos — or that your face was too small
-            or too blurred in them to read.
-          </p>
-          <p className="mt-3 text-[15px] leading-relaxed text-ink-soft">
-            If you know you were there, it is worth trying again somewhere brighter.
-          </p>
-
-          <div className="mt-7">
-            <Link to={`/events/${event.id}`}>
-              <Button type="button">Try again</Button>
-            </Link>
-          </div>
-        </div>
-      </Screen>
+      <Shell>
+        <div className="text-6xl">🫥</div>
+        <h1 className="title mt-4 text-3xl text-ink">No photos found… yet</h1>
+        <p className="mt-3 max-w-md text-[15px] leading-relaxed text-ink-soft">
+          We compared your selfies against every face in {event.name} and didn't find a match. You may
+          not be in these photos, or your face was too small or blurry to read. Try again somewhere brighter!
+        </p>
+        <Button as="link" to="/" className="mt-7">Try again</Button>
+      </Shell>
     );
   }
 
   return (
-    <Screen
-      width="wide"
-      title={`${photos.length} ${photos.length === 1 ? 'photo' : 'photos'} of you`}
-      subtitle={event.name}
-      back={
-        <Link to="/events" className="text-sm text-muted hover:text-ink">
-          Events
-        </Link>
-      }
-    >
-      <ul className="grid grid-cols-2 gap-2 sm:grid-cols-3 sm:gap-3">
-        {photos.map((photo) => (
-          <li key={photo.id} className="group relative">
-            <button
-              type="button"
-              onClick={() => setViewing(photo)}
-              className="block aspect-square w-full overflow-hidden rounded-md bg-surface"
-            >
-              <img
-                src={api.photoUrl(searchId, photo.id)}
-                alt=""
-                loading="lazy"
-                className="h-full w-full object-cover transition-opacity hover:opacity-95"
-              />
-            </button>
+    <div className="relative min-h-screen overflow-hidden">
+      <iframe ref={downloadFrame} title="dl" className="hidden" />
+      <Blob className="-left-24 top-10 h-80 w-80" color="var(--color-grape-soft)" />
 
-            <a
-              href={api.downloadUrl(searchId, photo.id)}
-              className="absolute bottom-2 right-2 rounded bg-page/90 px-2 py-1 text-xs text-ink opacity-0 transition-opacity focus-visible:opacity-100 group-hover:opacity-100 max-sm:opacity-100"
-            >
-              Download
-            </a>
-          </li>
-        ))}
-      </ul>
+      <header className="relative z-10 mx-auto flex max-w-6xl items-center justify-between px-5 py-5 sm:px-8">
+        <Logo className="h-8" />
+        <a href="/" className="text-sm font-semibold text-ink-soft hover:text-ink">← Find another event</a>
+      </header>
 
-      <p className="mt-8 text-sm text-muted">
-        This page stays available for a couple of hours. After that, search again.
-      </p>
+      <main className="relative z-10 mx-auto max-w-6xl px-5 pb-24 sm:px-8">
+        <div className="flex flex-wrap items-end justify-between gap-4">
+          <div>
+            <div className="mb-1 text-sm font-semibold text-muted">{event.name}</div>
+            <h1 className="title text-[clamp(2.2rem,5vw,3.4rem)] text-ink">
+              {photos.length} {photos.length === 1 ? 'photo' : 'photos'} of{' '}
+              <span className="relative inline-block"><span className="marker text-accent">you</span>
+                <Squiggle className="absolute -bottom-2 left-0 h-3 w-16" /></span> <Spark className="inline h-7 w-7" />
+            </h1>
+          </div>
+          <div className="flex items-center gap-3">
+            {left && left !== 'expired' && (
+              <span className="pill px-4 py-2 text-sm text-ink-soft">⏳ Expires in {left}</span>
+            )}
+            <Button type="button" onClick={downloadAll}>⬇ Download all ({photos.length})</Button>
+          </div>
+        </div>
+
+        <ul className="mt-8 grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-4">
+          {photos.map((photo, i) => (
+            <li key={photo.id} className={`polaroid lift group ${i % 3 === 0 ? '-rotate-1' : i % 3 === 1 ? 'rotate-1' : ''}`}>
+              <button type="button" onClick={() => setViewing(photo)} className="block aspect-square w-full overflow-hidden rounded bg-grape-soft">
+                <img src={api.photoUrl(searchId, photo.id)} alt="" loading="lazy" className="h-full w-full object-cover" />
+              </button>
+              <a href={api.downloadUrl(searchId, photo.id)} className="mt-2 block text-center text-xs font-semibold text-accent opacity-0 transition-opacity group-hover:opacity-100 max-sm:opacity-100">
+                ⬇ Download
+              </a>
+            </li>
+          ))}
+        </ul>
+
+        <p className="mt-10 flex items-center justify-center gap-2 text-sm text-muted">
+          🔒 Your photos are private and only visible to you. They're deleted when this session expires.
+        </p>
+      </main>
 
       {viewing && (
-        <div
-          className="fixed inset-0 z-20 flex flex-col items-center justify-center bg-ink/90 p-4"
-          onClick={() => setViewing(null)}
-          role="presentation"
-        >
-          <img
-            src={api.photoUrl(searchId, viewing.id)}
-            alt=""
-            className="max-h-[78vh] w-auto max-w-full rounded-md object-contain"
-          />
-
-          <div className="mt-5 flex items-center gap-6 text-sm text-page">
-            <a
-              href={api.downloadUrl(searchId, viewing.id)}
-              onClick={(clickEvent) => clickEvent.stopPropagation()}
-              className="rounded-md bg-page px-4 py-2 font-medium text-ink"
-            >
-              Download
-            </a>
-            <button type="button" className="text-page/70 hover:text-page">
-              Close
-            </button>
+        <div className="fixed inset-0 z-30 flex flex-col items-center justify-center bg-ink/90 p-4" onClick={() => setViewing(null)} role="presentation">
+          <img src={api.photoUrl(searchId, viewing.id)} alt="" className="max-h-[80vh] w-auto max-w-full rounded-xl object-contain" />
+          <div className="mt-5 flex items-center gap-4">
+            <Button as="a" href={api.downloadUrl(searchId, viewing.id)} onClick={(e) => e.stopPropagation()}>⬇ Download</Button>
+            <button type="button" className="text-sm font-semibold text-white/70 hover:text-white">Close</button>
           </div>
         </div>
       )}
-    </Screen>
+    </div>
+  );
+}
+
+function Shell({ children }) {
+  return (
+    <div className="relative flex min-h-screen flex-col items-center justify-center overflow-hidden px-6 text-center">
+      <Blob className="-left-20 top-20 h-72 w-72" color="var(--color-grape-soft)" />
+      <Blob className="-right-20 bottom-10 h-80 w-80" color="#f1e9ff" />
+      <div className="relative z-10 flex flex-col items-center">{children}</div>
+    </div>
   );
 }

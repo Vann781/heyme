@@ -1,30 +1,36 @@
 @import "tailwindcss";
 
 /**
- * Design tokens.
- *
- * Warm light neutrals, one accent, hairline borders. Colour carries meaning
- * here — it is not used for decoration.
+ * HeyMe design system — funky, youthful, playful but clean.
+ * Cream canvas, electric-blue accent, grape + lime + lemon highlights, bold
+ * rounded display type. Doodles, stickers and polaroids are the personality.
  */
 @theme {
-  --color-page: #faf8f5; /* warm off-white, the app background */
-  --color-surface: #ffffff; /* raised content only */
-  --color-ink: #1c1a17; /* primary text: deep warm neutral, not black */
-  --color-ink-soft: #57534c; /* secondary text */
-  --color-muted: #8a847a; /* metadata, timestamps, counts */
-  --color-line: #e8e3db; /* hairline borders */
-  --color-line-strong: #d9d3c8; /* borders that need to be seen */
-  --color-accent: #9a4f2b; /* the single accent: warm clay */
-  --color-accent-soft: #f4ece5; /* accent background wash */
+  --color-page: #f6f2ea;       /* warm cream canvas */
+  --color-surface: #ffffff;
+  --color-ink: #16141b;         /* near-black, slightly cool */
+  --color-ink-soft: #46434f;
+  --color-muted: #8d8996;
+  --color-line: #ece7de;
+  --color-line-strong: #ddd6ca;
 
-  --font-display: ui-serif, Georgia, "Iowan Old Style", "Times New Roman", serif;
+  --color-accent: #2b5cff;      /* electric blue — the hero accent */
+  --color-accent-soft: #e6ecff;
+  --color-accent-ink: #1b43cc;
+
+  --color-grape: #8b7ff0;       /* purple blobs + accents */
+  --color-grape-soft: #ece9fd;
+  --color-lime: #cbf24e;        /* highlighter squiggles */
+  --color-lemon: #f4f59a;       /* sticky-note callouts */
+
+  --font-display: "Baloo 2", "Plus Jakarta Sans", ui-sans-serif, system-ui, sans-serif;
   --font-sans:
-    ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+    "Plus Jakarta Sans", ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+
+  --radius-xl2: 1.5rem;
 }
 
-html {
-  background-color: var(--color-page);
-}
+html { background-color: var(--color-page); }
 
 body {
   background-color: var(--color-page);
@@ -34,33 +40,94 @@ body {
   text-rendering: optimizeLegibility;
 }
 
-/* Page titles are set in a serif — it gives the product a voice without
-   raising its voice. Body copy stays sans for readability. */
+/* Big playful headlines in a rounded heavy sans. */
 .title {
   font-family: var(--font-display);
-  font-weight: 400;
-  letter-spacing: -0.01em;
+  font-weight: 800;
+  letter-spacing: -0.02em;
+  line-height: 1.02;
+}
+.title-sm { font-family: var(--font-display); font-weight: 700; letter-spacing: -0.01em; }
+
+/* Lime highlighter behind a word — the "fast" marker in the mockup. */
+.marker {
+  background: linear-gradient(104deg, transparent 0.5%, var(--color-lime) 0.5%, var(--color-lime) 99%, transparent 99%);
+  padding: 0 0.12em;
+  border-radius: 0.1em;
+  box-decoration-break: clone;
+  -webkit-box-decoration-break: clone;
 }
 
-/* One visible focus treatment across the whole app. */
+/* Cards + stickers + polaroids */
+.card {
+  background: var(--color-surface);
+  border: 1px solid var(--color-line);
+  border-radius: var(--radius-xl2);
+  box-shadow: 0 1px 2px rgba(22, 20, 27, 0.04), 0 12px 30px -18px rgba(22, 20, 27, 0.18);
+}
+.sticker {
+  background: var(--color-lemon);
+  border-radius: 0.9rem;
+  box-shadow: 0 8px 20px -10px rgba(22, 20, 27, 0.35);
+  font-family: var(--font-display);
+  font-weight: 700;
+}
+.polaroid {
+  background: #fff;
+  padding: 0.6rem 0.6rem 1.1rem;
+  border-radius: 0.5rem;
+  box-shadow: 0 14px 34px -14px rgba(22, 20, 27, 0.4);
+}
+
+/* Soft decorative blobs in the background */
+.blob { position: absolute; border-radius: 50%; filter: blur(6px); opacity: 0.5; z-index: 0; }
+
+/* Buttons */
+.btn {
+  font-family: var(--font-display);
+  font-weight: 700;
+  border-radius: 999px;
+  transition: transform 120ms ease, background-color 120ms ease, box-shadow 120ms ease;
+}
+.btn:active { transform: translateY(1px) scale(0.99); }
+.btn-primary {
+  background: var(--color-accent);
+  color: #fff;
+  box-shadow: 0 10px 22px -10px rgba(43, 92, 255, 0.7);
+}
+.btn-primary:hover { background: var(--color-accent-ink); }
+.btn-primary:disabled { background: var(--color-line-strong); color: var(--color-muted); box-shadow: none; cursor: not-allowed; }
+.btn-ghost {
+  background: var(--color-surface);
+  color: var(--color-ink);
+  border: 1.5px solid var(--color-line-strong);
+}
+.btn-ghost:hover { border-color: var(--color-ink); }
+
+.pill {
+  font-family: var(--font-display);
+  font-weight: 700;
+  border-radius: 999px;
+  background: var(--color-surface);
+  border: 1.5px solid var(--color-line-strong);
+}
+
+/* Hover lift for interactive cards */
+.lift { transition: transform 140ms ease, box-shadow 140ms ease; }
+.lift:hover { transform: translateY(-3px); }
+
 :where(a, button, [tabindex]):focus-visible {
-  outline: 2px solid var(--color-accent);
+  outline: 3px solid var(--color-accent);
   outline-offset: 2px;
-  border-radius: 2px;
+  border-radius: 6px;
 }
 
-/* Rows in a list: the hover is a wash, not a lift. */
-.row-hover {
-  transition: background-color 120ms ease;
-}
+.row-hover { transition: background-color 120ms ease; }
+.row-hover:hover { background-color: rgba(22, 20, 27, 0.03); }
 
-.row-hover:hover {
-  background-color: rgba(28, 26, 23, 0.025);
-}
+@keyframes wiggle { 0%,100% { transform: rotate(-2deg);} 50% { transform: rotate(2deg);} }
+.wiggle:hover { animation: wiggle 400ms ease-in-out; }
 
 @media (prefers-reduced-motion: reduce) {
-  * {
-    transition-duration: 0.01ms !important;
-    animation-duration: 0.01ms !important;
-  }
+  * { transition-duration: 0.01ms !important; animation-duration: 0.01ms !important; }
 }

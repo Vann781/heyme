@@ -1,33 +1,30 @@
 import { BrowserRouter, Navigate, Route, Routes } from 'react-router-dom';
 import { AuthProvider, useAuth } from './hooks/useAuth.jsx';
-import { LoginPage } from './pages/LoginPage.jsx';
-import { EventsPage } from './pages/EventsPage.jsx';
-import { EventPage } from './pages/EventPage.jsx';
+import { LandingPage } from './pages/LandingPage.jsx';
+import { EventLinkPage } from './pages/EventLinkPage.jsx';
 import { ResultsPage } from './pages/ResultsPage.jsx';
+import { LoginPage } from './pages/LoginPage.jsx';
 import { AdminPage } from './pages/AdminPage.jsx';
 import { HelpPage } from './pages/HelpPage.jsx';
-import { Spinner } from './components/Screen.jsx';
+import { Spinner } from './components/ui.jsx';
 
-/** Sends anyone who is not signed in to the login page. */
+const centered = (
+  <div className="flex min-h-screen items-center justify-center">
+    <Spinner className="h-7 w-7" />
+  </div>
+);
+
+/** Organizer-only area. Participants never sign in. */
 function RequireAuth({ children }) {
   const { user, loading } = useAuth();
-
-  if (loading) {
-    return (
-      <div className="flex min-h-screen items-center justify-center">
-        <Spinner className="h-6 w-6" />
-      </div>
-    );
-  }
-
+  if (loading) return centered;
   return user ? children : <Navigate to="/login" replace />;
 }
 
-/** Signed-in participants have no reason to see the login page. */
 function LoginRoute() {
   const { user, loading } = useAuth();
   if (loading) return null;
-  return user ? <Navigate to="/events" replace /> : <LoginPage />;
+  return user ? <Navigate to="/organizer" replace /> : <LoginPage />;
 }
 
 export default function App() {
@@ -35,42 +32,23 @@ export default function App() {
     <BrowserRouter>
       <AuthProvider>
         <Routes>
-          <Route path="/login" element={<LoginRoute />} />
-          {/* Readable without signing in, so people can find the contact. */}
+          {/* Public */}
+          <Route path="/" element={<LandingPage />} />
+          <Route path="/e/:token" element={<EventLinkPage />} />
+          <Route path="/results/:searchId" element={<ResultsPage />} />
           <Route path="/help" element={<HelpPage />} />
+          {/* Organizer */}
+          <Route path="/login" element={<LoginRoute />} />
           <Route
-            path="/events"
-            element={
-              <RequireAuth>
-                <EventsPage />
-              </RequireAuth>
-            }
-          />
-          <Route
-            path="/events/:eventId"
-            element={
-              <RequireAuth>
-                <EventPage />
-              </RequireAuth>
-            }
-          />
-          <Route
-            path="/results/:searchId"
-            element={
-              <RequireAuth>
-                <ResultsPage />
-              </RequireAuth>
-            }
-          />
-          <Route
-            path="/admin"
+            path="/organizer"
             element={
               <RequireAuth>
                 <AdminPage />
               </RequireAuth>
             }
           />
-          <Route path="*" element={<Navigate to="/events" replace />} />
+          <Route path="/admin" element={<Navigate to="/organizer" replace />} />
+          <Route path="*" element={<Navigate to="/" replace />} />
         </Routes>
       </AuthProvider>
     </BrowserRouter>

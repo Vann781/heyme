@@ -24,16 +24,16 @@ async function request(path, options = {}) {
 }
 
 /**
- * Uploads the three selfies. Uses XHR rather than fetch so the upload progress
- * is real: phone photos are several megabytes and the wait needs explaining.
+ * Uploads the three selfies to a public event-link search. Uses XHR rather than
+ * fetch so the upload progress is real: phone photos are several megabytes.
  */
-function searchEvent(eventId, selfies, { onUploadProgress } = {}) {
+function searchByLink(token, selfies, { onUploadProgress } = {}) {
   return new Promise((resolve, reject) => {
     const form = new FormData();
     selfies.forEach((file, index) => form.append(`selfie${index + 1}`, file));
 
     const xhr = new XMLHttpRequest();
-    xhr.open('POST', `${API_URL}/api/events/${eventId}/search`);
+    xhr.open('POST', `${API_URL}/api/e/${token}/search`);
     xhr.withCredentials = true;
 
     xhr.upload.addEventListener('progress', (event) => {
@@ -69,9 +69,9 @@ export const api = {
       body: JSON.stringify({ access_token: accessToken }),
     }),
 
-  events: () => request('/api/events'),
-  event: (eventId) => request(`/api/events/${eventId}`),
-  searchEvent,
+  // Public participant flow (no account) — by event share link.
+  eventByLink: (token) => request(`/api/e/${token}`),
+  searchByLink,
 
   results: (searchId) => request(`/api/searches/${searchId}`),
 

@@ -61,7 +61,7 @@ export function AuthProvider({ children }) {
         if (!supabase) throw new Error('Sign-in is not configured.');
         await supabase.auth.signInWithOAuth({
           provider: 'google',
-          options: { redirectTo: `${window.location.origin}/events` },
+          options: { redirectTo: `${window.location.origin}/organizer` },
         });
       },
       async signOut() {
