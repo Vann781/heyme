@@ -1,3 +1,4 @@
+import { brand } from '../brand.js';
 import { Logo, Footer, Blob } from '../components/ui.jsx';
 
 const FAQS = [
@@ -37,8 +38,9 @@ export function HelpPage() {
         <div className="mt-8 rounded-2xl bg-accent-soft p-6">
           <h2 className="title-sm text-lg text-accent">Contact</h2>
           <p className="mt-2 text-[15px] leading-relaxed text-ink-soft">
-            Photos missing, an event that should be here isn’t, or something looks broken? Email{' '}
-            <a href="mailto:cs23vayu@rbmi.in" className="font-bold text-accent underline">cs23vayu@rbmi.in</a>.
+            Photos missing, an event that should be here isn’t, or something looks broken? Reach out
+            through{' '}
+            <a href={brand.website} target="_blank" rel="noreferrer" className="font-bold text-accent underline">{brand.parent}</a>.
           </p>
         </div>
 

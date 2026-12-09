@@ -37,8 +37,8 @@ export function PrivacyPage() {
         </div>
 
         <div className="mt-8 rounded-2xl bg-accent-soft p-6 text-[15px] text-accent">
-          Questions or a removal request? Email{' '}
-          <a href="mailto:cs23vayu@rbmi.in" className="font-bold underline">cs23vayu@rbmi.in</a>.
+          Questions or a removal request? Get in touch through{' '}
+          <a href={brand.website} target="_blank" rel="noreferrer" className="font-bold underline">{brand.parent} — itadaki17.tech</a>.
         </div>
 
         <p className="mt-6 text-sm text-muted">{brand.attribution}. This summary is not a substitute for a full legal policy; organizers remain responsible for lawful use of their event photos.</p>
