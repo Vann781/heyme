@@ -1,153 +1,115 @@
-# Render blueprint — two free-tier services on the itadaki17.tech domain:
+# Render blueprint for HeyMe — two free-tier services on itadaki17.tech:
 #
-#   - meritasveer      (static site)  -> photos.itadaki17.tech
-#   - meritasveer-api  (web service)  -> photos-api.itadaki17.tech
+#   heyme      (static site) -> photos.itadaki17.tech      (frontend)
+#   heyme-api  (web service)  -> photos-api.itadaki17.tech  (backend, native Node)
 #
-# These are different ORIGINS but the SAME SITE (shared registrable domain
-# itadaki17.tech). A SameSite=Lax cookie IS sent on cross-origin same-site
-# requests, so the frontend can call the API directly and the login cookie
-# still rides along — provided the cookie is Secure, has Domain=.itadaki17.tech,
-# and the API returns CORS with credentials:true and an explicit allowed origin
-# of https://photos.itadaki17.tech (never "*"). See docs/DEPLOYMENT.md.
+# They are different ORIGINS but the SAME SITE (shared registrable domain
+# itadaki17.tech), so a SameSite=Lax cookie with Domain=.itadaki17.tech rides
+# along on cross-subdomain requests. The API returns CORS with credentials:true
+# and an explicit allowed origin of https://photos.itadaki17.tech (never "*").
 #
-# This is NOT the old /api proxy setup. The static site no longer rewrites
-# /api/* to the backend; the browser talks to photos-api.itadaki17.tech
-# directly (VITE_API_URL below).
+# Architecture: Supabase (Postgres + Auth) is reached over HTTPS with the
+# service-role key — there is NO Postgres connection string and NO SQLite here.
+# Google sign-in is brokered by Supabase Auth (configured in the Supabase
+# dashboard), so no Google OAuth client secret lives on this service.
 #
-# Free-tier realities this file is built around:
-#   - 512 MB RAM, limited CPU, cold starts after ~15 min idle.
-#   - EPHEMERAL filesystem: no persistent disk is attached. The database and
-#     all indexing progress live in Supabase, never on Render's local disk.
-#     Downloaded models live on the ephemeral disk and are re-fetched on every
-#     deploy (that is fine — nothing stateful depends on them surviving).
-#   - Monthly bandwidth / build-minute quotas apply.
+# Free-tier realities:
+#   - 512 MB RAM, limited CPU, ~15 min idle spin-down (cold starts).
+#   - EPHEMERAL filesystem: all state lives in Supabase. The ONNX models are
+#     re-downloaded on every deploy (fine — nothing stateful depends on them).
+#   - FACE_MODEL=small on purpose: the large set does not fit 512 MB at runtime.
+#     Heavy INDEXING should run off Render (organizer machine / bigger box); the
+#     web service only needs the small model to embed a participant's selfies.
 #
-# NEVER switch the API to a Docker runtime and NEVER enable a paid plan here.
-# Secrets are `sync: false` (Render prompts for them, nothing is committed).
+# NEVER switch to Docker and NEVER enable a paid plan. Secrets are `sync: false`
+# (Render prompts for them; nothing secret is committed). Paste values from the
+# generated env file. See docs/DEPLOYMENT.md.
 
 services:
   # --- Backend API: native Node, no Docker --------------------------------
   - type: web
-    name: meritasveer-api
+    name: heyme-api
     runtime: node
     plan: free
     region: singapore
-
-    # Root-level npm scripts (see package.json). install:all installs both
-    # workspaces; models:download fetches the ONNX face models (~190 MB) onto
-    # the ephemeral disk. Re-runs on every deploy by design.
-    buildCommand: npm run install:all && npm run models:download
+    branch: main
+    buildCommand: cd backend && npm install && npm run models:download
     startCommand: npm start
     healthCheckPath: /api/health
-
-    # NO persistent disk. Free tier does not offer one, and attaching a disk
-    # makes the service non-free. The DB lives in Supabase (DATABASE_URL).
-
-    envVars:
-      - key: NODE_VERSION
-        value: "22"            # repo requires >=20.11 (import.meta.dirname, test runner)
-      - key: NODE_ENV
-        value: production
-
-      # Frontend is its own static site, so this process serves API only.
-      - key: SERVE_FRONTEND
-        value: "false"
-
-      # ---- Cross-origin, same-site cookie + CORS (get this exactly right) ----
-      # Explicit allowed origin — must be the frontend, never "*", because the
-      # API sends credentials. CORS in backend/src/app.js already uses
-      # credentials:true with this origin; only the env value is needed.
-      - key: CORS_ORIGIN
-        value: https://photos.itadaki17.tech
-      - key: FRONTEND_URL
-        value: https://photos.itadaki17.tech
-      # Lax is correct cross-SUBDOMAIN on the same site. Do NOT use "none".
-      - key: COOKIE_SAMESITE
-        value: lax
-      # Lets the login cookie be sent to photos-api from photos.
-      # REQUIRES a code follow-up: backend/src/utils/session.js must read this
-      # and set `domain` in cookieOptions(). Until then this value is ignored.
-      - key: COOKIE_DOMAIN
-        value: .itadaki17.tech
-
-      # ---- Supabase (Postgres + Auth) ----
-      # DATABASE_URL is a Postgres connection string in production (use the
-      # Supabase pooler / port 6543 to survive cold starts on free tier).
-      # NOTE: backend/src/config.js currently treats DATABASE_URL as a SQLite
-      # file path — the SQLite->Postgres migration is a separate workstream and
-      # must land before the API can reach Supabase. See docs/DEPLOYMENT.md.
-      - key: DATABASE_URL
-        sync: false
-      - key: SUPABASE_URL
-        sync: false
-      - key: SUPABASE_ANON_KEY
-        sync: false
-      - key: SUPABASE_SERVICE_ROLE_KEY   # server-only; never expose to the frontend
-        sync: false
-
-      # ---- Google OAuth (participant sign-in) ----
-      # Deterministic, not a secret — set as a value so it cannot drift.
-      - key: GOOGLE_REDIRECT_URI
-        value: https://photos-api.itadaki17.tech/api/auth/google/callback
-      - key: GOOGLE_CLIENT_ID
-        sync: false
-      - key: GOOGLE_CLIENT_SECRET
-        sync: false
-
-      # ---- Google Drive service account (read-only on organizer folders) ----
-      - key: GOOGLE_DRIVE_ROOT_FOLDER_ID
-        sync: false
-      - key: GOOGLE_SERVICE_ACCOUNT_JSON   # paste the whole JSON key (no file upload on Render)
-        sync: false
-
-      # ---- Organizers / super-admin bootstrap ----
-      - key: ADMIN_EMAILS
-        sync: false
-
-      # ---- Face recognition ----
-      # "small" is the free-tier default on purpose. Measured peak RSS with the
-      # "large" set: 351 MB models loaded, ~498 MB running a search — that is
-      # already within a hair of the 512 MB cap and will be OOM-killed under any
-      # concurrency. The "large" set likely will NOT fit the free tier at
-      # runtime. Either keep FACE_MODEL=small (recalibrate the threshold and
-      # verify accuracy on your own photos) or run inference on the organizer's
-      # local machine. Do not assume "large" fits. (Indexing never runs here.)
-      - key: FACE_MODEL
-        value: small
-      - key: FACE_MATCH_THRESHOLD
-        value: "0.40"           # recalibrate with `npm run calibrate` if FACE_MODEL changes
-      - key: SEARCH_SESSION_TTL_MINUTES
-        value: "120"
-
-      # Signs the login cookie. Render generates and stores it; rotating it logs
-      # everyone out.
-      - key: SESSION_SECRET
-        generateValue: true
-
-      # ---- Cloudflare Turnstile (anti-abuse) — placeholder ----
-      # Not wired into the backend yet (code follow-up). Declared so the value
-      # has a home once it is. See docs/DEPLOYMENT.md.
-      - key: TURNSTILE_SECRET_KEY
-        sync: false
-
-  # --- Frontend: static site ----------------------------------------------
-  - type: web
-    name: meritasveer
-    runtime: static
-
-    buildCommand: npm run install:all && npm run build:frontend
-    staticPublishPath: frontend/dist
+    domains:
+      - photos-api.itadaki17.tech
 
     envVars:
       - key: NODE_VERSION
         value: "22"
-      # The app calls the API on its own subdomain. Baked in at build time.
+      - key: NODE_ENV
+        value: production
+      - key: SERVE_FRONTEND
+        value: "false"
+
+      # ---- Cross-subdomain, same-site cookie + CORS ----
+      - key: CORS_ORIGIN
+        value: https://photos.itadaki17.tech
+      - key: FRONTEND_URL
+        value: https://photos.itadaki17.tech
+      - key: COOKIE_SAMESITE
+        value: lax
+      - key: COOKIE_DOMAIN           # wired in utils/session.js cookieOptions()
+        value: .itadaki17.tech
+
+      # ---- Supabase (data + auth over HTTPS; service role is server-only) ----
+      - key: SUPABASE_URL
+        sync: false
+      - key: SUPABASE_ANON_KEY
+        sync: false
+      - key: SUPABASE_SERVICE_ROLE_KEY
+        sync: false
+
+      # ---- Google Drive service account (whole JSON on one line) ----
+      - key: GOOGLE_SERVICE_ACCOUNT_JSON
+        sync: false
+
+      # ---- Organizers / platform-admin bootstrap (comma-separated emails) ----
+      - key: ADMIN_EMAILS
+        sync: false
+
+      # ---- Face recognition ----
+      - key: FACE_MODEL
+        value: small
+      - key: FACE_MATCH_THRESHOLD
+        value: "0.40"
+      - key: SEARCH_SESSION_TTL_MINUTES
+        value: "120"
+
+      # Signs the login cookie; Render generates + stores it.
+      - key: SESSION_SECRET
+        generateValue: true
+
+  # --- Frontend: static site ----------------------------------------------
+  - type: web
+    name: heyme
+    runtime: static
+    branch: main
+    # --include=dev so Vite (a devDependency) is available to build.
+    buildCommand: cd frontend && npm install --include=dev && npm run build
+    staticPublishPath: frontend/dist
+    domains:
+      - photos.itadaki17.tech
+
+    envVars:
+      - key: NODE_VERSION
+        value: "22"
+      # Baked into the bundle at build time. Anon key is public by design.
+      - key: VITE_SUPABASE_URL
+        sync: false
+      - key: VITE_SUPABASE_ANON_KEY
+        sync: false
+      # The app calls the API on its own subdomain (no /api proxy in production).
       - key: VITE_API_URL
         value: https://photos-api.itadaki17.tech
 
     routes:
-      # SPA fallback: client-side routes such as /events/3 are served by the
-      # app shell. No /api rule here — API calls go straight to photos-api.
+      # SPA fallback: client-side routes like /events/<id> serve the app shell.
       - type: rewrite
         source: /*
         destination: /index.html
