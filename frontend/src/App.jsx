@@ -5,7 +5,9 @@ import { EventLinkPage } from './pages/EventLinkPage.jsx';
 import { ResultsPage } from './pages/ResultsPage.jsx';
 import { LoginPage } from './pages/LoginPage.jsx';
 import { AdminPage } from './pages/AdminPage.jsx';
+import { PlatformPage } from './pages/PlatformPage.jsx';
 import { HelpPage } from './pages/HelpPage.jsx';
+import { PrivacyPage } from './pages/PrivacyPage.jsx';
 import { Spinner } from './components/ui.jsx';
 
 const centered = (
@@ -27,6 +29,14 @@ function LoginRoute() {
   return user ? <Navigate to="/organizer" replace /> : <LoginPage />;
 }
 
+/** Platform super-admin only. */
+function RequirePlatformAdmin({ children }) {
+  const { user, loading } = useAuth();
+  if (loading) return centered;
+  if (!user) return <Navigate to="/login" replace />;
+  return user.isAdmin ? children : <Navigate to="/organizer" replace />;
+}
+
 export default function App() {
   return (
     <BrowserRouter>
@@ -37,8 +47,17 @@ export default function App() {
           <Route path="/e/:token" element={<EventLinkPage />} />
           <Route path="/results/:searchId" element={<ResultsPage />} />
           <Route path="/help" element={<HelpPage />} />
+          <Route path="/privacy" element={<PrivacyPage />} />
           {/* Organizer */}
           <Route path="/login" element={<LoginRoute />} />
+          <Route
+            path="/platform"
+            element={
+              <RequirePlatformAdmin>
+                <PlatformPage />
+              </RequirePlatformAdmin>
+            }
+          />
           <Route
             path="/organizer"
             element={

@@ -230,6 +230,106 @@ export async function publishEvent(eventId, { availabilityDays = 15 } = {}) {
   });
 }
 
+/** Takes an event offline (back to ready) without losing its index or link. */
+export async function unpublishEvent(eventId) {
+  return setEventStatus(eventId, 'ready', { published_at: null });
+}
+
+/** Extends (or re-opens) the availability window. */
+export async function extendEvent(eventId, days = 15) {
+  const until = new Date(Date.now() + days * 24 * 60 * 60 * 1000).toISOString();
+  return setEventStatus(eventId, 'published', { available_until: until });
+}
+
+/** Deletes an event and everything under it (photos, faces, sessions cascade). */
+export async function deleteEvent(eventId) {
+  const db = getSupabase();
+  return unwrap(await db.from('heyme_events').delete().eq('id', eventId), 'deleteEvent');
+}
+
+/** Active events an org is holding (for quota checks). */
+export async function countActiveEventsForOrg(orgId) {
+  const db = getSupabase();
+  const { count } = await db
+    .from('heyme_events')
+    .select('*', { count: 'exact', head: true })
+    .eq('organization_id', orgId)
+    .neq('status', 'deleted');
+  return count ?? 0;
+}
+
+// --- consent ---------------------------------------------------------------
+
+export async function recordConsent({ eventId, userId = null, consentType, consentVersion, granted }) {
+  const db = getSupabase();
+  return unwrap(
+    await db.from('heyme_consent_records').insert({
+      event_id: eventId, user_id: userId, consent_type: consentType, consent_version: consentVersion, granted,
+    }),
+    'recordConsent',
+  );
+}
+
+// --- platform admin (super admin) ------------------------------------------
+
+export async function platformStats() {
+  const db = getSupabase();
+  const count = async (table, filter) => {
+    let q = db.from(table).select('*', { count: 'exact', head: true });
+    if (filter) q = q.eq(filter[0], filter[1]);
+    const { count: c } = await q;
+    return c ?? 0;
+  };
+  return {
+    organizations: await count('heyme_organizations'),
+    events: await count('heyme_events'),
+    publishedEvents: await count('heyme_events', ['status', 'published']),
+    faceRecords: await count('heyme_face_index'),
+    searchSessions: await count('heyme_search_sessions'),
+    accounts: await count('heyme_profiles'),
+  };
+}
+
+export async function listAllOrganizations() {
+  const db = getSupabase();
+  return unwrap(
+    await db.from('heyme_organizations').select('*').order('created_at', { ascending: false }),
+    'listAllOrganizations',
+  );
+}
+
+export async function setOrganizationStatus(orgId, status) {
+  const db = getSupabase();
+  return unwrap(
+    await db.from('heyme_organizations').update({ status }).eq('id', orgId).select().single(),
+    'setOrganizationStatus',
+  );
+}
+
+export async function orgIsActive(orgId) {
+  const db = getSupabase();
+  const { data } = await db.from('heyme_organizations').select('status').eq('id', orgId).maybeSingle();
+  return (data?.status ?? 'active') === 'active';
+}
+
+export async function getPlatformSetting(key, fallback = null) {
+  const db = getSupabase();
+  const { data } = await db.from('heyme_platform_settings').select('value').eq('key', key).maybeSingle();
+  return data?.value ?? fallback;
+}
+
+export async function setPlatformSetting(key, value, updatedBy = null) {
+  const db = getSupabase();
+  return unwrap(
+    await db
+      .from('heyme_platform_settings')
+      .upsert({ key, value, updated_by: updatedBy, updated_at: new Date().toISOString() }, { onConflict: 'key' })
+      .select()
+      .single(),
+    'setPlatformSetting',
+  );
+}
+
 /** Resolves an event by its public share token (the participant link). */
 export async function getEventByShareToken(shareToken) {
   const db = getSupabase();

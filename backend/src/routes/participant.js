@@ -53,7 +53,20 @@ const searchLimit = rateLimit({
 });
 
 router.post('/:token/search', searchLimit, selfieUpload, async (req, res) => {
+  // Platform-wide emergency kill switch for biometric search.
+  if ((await repo.getPlatformSetting('search_enabled', true)) === false) {
+    throw new AppError('Photo search is temporarily paused. Please try again later.', 503);
+  }
+
   const event = await liveEvent(req.params.token);
+
+  // Record the participant's consent (they cannot reach this without agreeing).
+  await repo.recordConsent({
+    eventId: event.id,
+    consentType: 'biometric_search',
+    consentVersion: '1',
+    granted: true,
+  }).catch(() => {});
 
   const selfieEmbeddings = await validateAndEmbedSelfies(req.files, getFaceRecognitionService());
   const result = await getMatchingService().findMatches(selfieEmbeddings, event.id);

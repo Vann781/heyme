@@ -65,12 +65,23 @@ router.get('/events', async (req, res) => {
   res.json({ organization: { id: org.id, name: org.name }, events: withCounts, busyWith: indexer.busyWith });
 });
 
+/** Max active events per organization (free tier; overridable via platform setting). */
+const MAX_ACTIVE_EVENTS = 5;
+
 /** POST /api/admin/events — create an event. */
 router.post('/events', async (req, res) => {
   const title = String(req.body?.title ?? '').trim();
   if (!title) throw new AppError('An event name is required.', 400);
 
   const org = await callerOrg(req);
+  if (!(await repo.orgIsActive(org.id))) {
+    throw new AppError('This organization is suspended. Contact support.', 403);
+  }
+  const limit = (await repo.getPlatformSetting('max_active_events')) ?? MAX_ACTIVE_EVENTS;
+  if ((await repo.countActiveEventsForOrg(org.id)) >= limit) {
+    throw new AppError(`You've reached the limit of ${limit} events. Delete one to add another.`, 409);
+  }
+
   const event = await repo.createEvent({
     organizationId: org.id,
     title,
@@ -78,6 +89,38 @@ router.post('/events', async (req, res) => {
     createdBy: req.user.id,
   });
   res.status(201).json({ id: event.id, name: event.title, status: event.status });
+});
+
+/** POST /api/admin/events/:eventId/unpublish — take an event offline. */
+router.post('/events/:eventId/unpublish', async (req, res) => {
+  const event = await organizerEvent(req);
+  await repo.unpublishEvent(event.id);
+  res.json({ ok: true });
+});
+
+/** POST /api/admin/events/:eventId/extend — extend availability (body: days). */
+router.post('/events/:eventId/extend', async (req, res) => {
+  const event = await organizerEvent(req);
+  const days = Math.min(90, Math.max(1, Number(req.body?.days) || 15));
+  const updated = await repo.extendEvent(event.id, days);
+  res.json({ availableUntil: updated.available_until });
+});
+
+/** DELETE /api/admin/events/:eventId — delete an event (Drive originals untouched). */
+router.delete('/events/:eventId', async (req, res) => {
+  const event = await organizerEvent(req);
+  await repo.deleteEvent(event.id);
+  res.json({ ok: true });
+});
+
+/** POST /api/admin/events/:eventId/sync — re-read the Drive folder and re-index. */
+router.post('/events/:eventId/sync', async (req, res) => {
+  const event = await organizerEvent(req);
+  const source = await repo.getDriveSource(event.id);
+  if (!source || !source.control_verified) throw new AppError('Connect and verify a Drive folder first.', 409);
+  const { accepted, reason } = getEventIndexer().start(event.id);
+  if (!accepted) throw new AppError(reason, 409);
+  res.status(202).json({ status: 'indexing' });
 });
 
 /** POST /api/admin/events/:eventId/publish — open the event to participants. */

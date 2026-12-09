@@ -8,8 +8,10 @@ import authRoutes from './routes/auth.js';
 import participantRoutes from './routes/participant.js';
 import photoRoutes from './routes/photos.js';
 import adminRoutes from './routes/admin.js';
+import platformRoutes from './routes/platform.js';
 import { errorHandler, notFoundHandler } from './middleware/errorHandler.js';
-import { attachUser, requireAuth } from './middleware/auth.js';
+import { attachUser, requireAuth, requireAdmin } from './middleware/auth.js';
+import { securityHeaders } from './middleware/securityHeaders.js';
 
 /**
  * `services` lets tests substitute Google Drive. In normal use the routes fall
@@ -23,6 +25,7 @@ export function createApp(services = {}) {
   // client IP rather than the proxy's.
   if (config.nodeEnv === 'production') app.set('trust proxy', 1);
   app.use(cors({ origin: config.corsOrigin, credentials: true }));
+  app.use(securityHeaders);
   app.use(express.json());
 
   if (services.drive) app.locals.driveService = services.drive;
@@ -41,6 +44,9 @@ export function createApp(services = {}) {
   // Organizers: any signed-in user manages their own organization's events;
   // per-event authorization is enforced inside the routes.
   app.use('/api/admin', requireAuth, adminRoutes);
+
+  // Platform super-admin only (requireAdmin = is_platform_admin / ADMIN_EMAILS).
+  app.use('/api/platform', requireAdmin, platformRoutes);
 
   // In production the built frontend is served from here too, so the browser
   // sees one origin and the session cookie is never treated as third-party.

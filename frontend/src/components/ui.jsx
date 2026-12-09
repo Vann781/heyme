@@ -1,3 +1,4 @@
+import { useState } from 'react';
 import { Link } from 'react-router-dom';
 import { brand } from '../brand.js';
 
@@ -87,11 +88,13 @@ export function Icon({ name, className = 'h-5 w-5', filled = false }) {
 
 /* -------------------------------------------------- real-photo frame slot */
 export function PhotoFrame({ src, alt = '', className = '', frame = true }) {
-  const inner = src ? (
-    <img src={src} alt={alt} className="h-full w-full rounded-[inherit] object-cover" loading="lazy" />
+  const [failed, setFailed] = useState(false);
+  const inner = src && !failed ? (
+    <img src={src} alt={alt} onError={() => setFailed(true)}
+      className="h-full w-full rounded-[inherit] object-cover" loading="lazy" />
   ) : (
-    <div className="grid h-full w-full place-items-center rounded-[inherit] bg-grape-soft text-grape">
-      <Icon name="image" className="h-8 w-8 opacity-60" />
+    <div className="grid aspect-square w-full place-items-center rounded-[inherit] bg-grape-soft text-grape">
+      <Icon name="image" className="h-8 w-8 opacity-50" />
     </div>
   );
   return frame ? <div className={`polaroid ${className}`}><div className="overflow-hidden rounded bg-grape-soft">{inner}</div></div>

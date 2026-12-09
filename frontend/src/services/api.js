@@ -84,6 +84,13 @@ export const api = {
       body: JSON.stringify({ title, eventDate }),
     }),
   publishEvent: (eventId) => request(`/api/admin/events/${eventId}/publish`, { method: 'POST' }),
+  unpublishEvent: (eventId) => request(`/api/admin/events/${eventId}/unpublish`, { method: 'POST' }),
+  extendEvent: (eventId, days = 15) =>
+    request(`/api/admin/events/${eventId}/extend`, {
+      method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ days }),
+    }),
+  deleteEvent: (eventId) => request(`/api/admin/events/${eventId}`, { method: 'DELETE' }),
+  syncEvent: (eventId) => request(`/api/admin/events/${eventId}/sync`, { method: 'POST' }),
   driveServiceAccount: () => request('/api/admin/drive/service-account'),
   connectDrive: (eventId, folderUrl) =>
     request(`/api/admin/events/${eventId}/drive`, {
@@ -99,6 +106,19 @@ export const api = {
       body: JSON.stringify({ email }),
     }),
   indexEvent: (eventId) => request(`/api/admin/events/${eventId}/index`, { method: 'POST' }),
+
+  // Platform super-admin.
+  platformStats: () => request('/api/platform/stats'),
+  platformOrgs: () => request('/api/platform/organizations'),
+  suspendOrg: (orgId, suspended) =>
+    request(`/api/platform/organizations/${orgId}/suspend`, {
+      method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ suspended }),
+    }),
+  platformSettings: () => request('/api/platform/settings'),
+  setPlatformSetting: (key, value) =>
+    request('/api/platform/settings', {
+      method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ key, value }),
+    }),
 
   // Photo bytes come through the backend; the browser sends the login cookie
   // automatically. No Google Drive URL is ever involved.

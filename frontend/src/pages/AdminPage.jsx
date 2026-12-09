@@ -84,6 +84,12 @@ export function AdminPage() {
     setTimeout(() => setCopied(null), 1500);
   }
 
+  function confirmDelete(event) {
+    if (window.confirm(`Delete "${event.name}"? This removes its photo index and link. Your Google Drive originals are untouched.`)) {
+      run(() => api.deleteEvent(event.id));
+    }
+  }
+
   const totalPhotos = events.reduce((n, e) => n + (e.photoCount || 0), 0);
   const livePhotos = events.filter((e) => e.status === 'published').length;
 
@@ -94,6 +100,7 @@ export function AdminPage() {
       <header className="relative z-10 mx-auto flex max-w-6xl items-center justify-between px-5 py-5 sm:px-8">
         <Logo className="h-10" />
         <div className="flex items-center gap-4 text-sm font-semibold text-ink-soft">
+          {user?.isAdmin && <a href="/platform" className="text-accent hover:text-accent-ink">Platform</a>}
           <a href="/" className="hover:text-ink">Participant view</a>
           <button onClick={signOut} className="hover:text-ink">Sign out</button>
         </div>
@@ -157,7 +164,10 @@ export function AdminPage() {
                     )}
                     {event.status === 'indexing' && <Spinner />}
                     {event.status === 'ready' && <Button className="px-4 py-2 text-sm" onClick={() => run(() => api.publishEvent(event.id))}>Publish</Button>}
-                    {event.status === 'published' && <Button variant="ghost" className="flex items-center gap-1.5 px-4 py-2 text-sm" onClick={() => setOpen(isOpen ? null : event.id)}><Icon name="link" className="h-4 w-4" /> Share</Button>}
+                    {event.status === 'published' && <Button variant="ghost" className="flex items-center gap-1.5 px-4 py-2 text-sm" onClick={() => setOpen(isOpen ? null : event.id)}><Icon name="link" className="h-4 w-4" /> Share &amp; manage</Button>}
+                    <button title="Delete event" onClick={() => confirmDelete(event)} className="grid h-9 w-9 shrink-0 place-items-center rounded-full text-muted hover:bg-[#ffe9e6] hover:text-[#c0362c]">
+                      <svg viewBox="0 0 24 24" className="h-4 w-4" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round"><path d="M4 7h16M9 7V5a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v2M6 7l1 13a1 1 0 0 0 1 1h8a1 1 0 0 0 1-1l1-13" /></svg>
+                    </button>
                   </div>
                 </div>
 
@@ -190,11 +200,18 @@ export function AdminPage() {
                       <div className="mt-3 flex max-w-md items-center gap-2 rounded-full border border-line bg-surface px-4 py-2">
                         <span className="min-w-0 flex-1 truncate text-sm text-ink-soft">{event.shareUrl}</span>
                       </div>
-                      <div className="mt-3 flex gap-2">
+                      <div className="mt-3 flex flex-wrap gap-2">
                         <Button className="flex items-center gap-1.5 px-5 py-2 text-sm" onClick={() => copy(event.shareUrl, event.id)}>
                           <Icon name={copied === event.id ? 'check' : 'link'} className="h-4 w-4" /> {copied === event.id ? 'Copied!' : 'Copy link'}
                         </Button>
                         <Button as="a" variant="ghost" href={event.shareUrl} target="_blank" rel="noreferrer" className="px-5 py-2 text-sm">Preview →</Button>
+                      </div>
+                      <div className="mt-4 flex flex-wrap gap-2 border-t border-line pt-3 text-sm">
+                        <button className="font-semibold text-ink-soft hover:text-ink" disabled={busyWith !== null} onClick={() => run(() => api.syncEvent(event.id))}>Re-sync photos</button>
+                        <span className="text-line-strong">·</span>
+                        <button className="font-semibold text-ink-soft hover:text-ink" onClick={() => run(() => api.extendEvent(event.id, 15))}>Extend +15 days</button>
+                        <span className="text-line-strong">·</span>
+                        <button className="font-semibold text-ink-soft hover:text-ink" onClick={() => run(() => api.unpublishEvent(event.id))}>Unpublish</button>
                       </div>
                     </div>
                   </div>
