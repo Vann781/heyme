@@ -1,0 +1,404 @@
+/**
+ * HeyMe data-access layer (Supabase / Postgres, `heyme_` tables).
+ *
+ * This replaces the single-tenant SQLite `queries.js` for the cloud build. Every
+ * call goes through the service-role client (getSupabase), so RLS is bypassed
+ * here by design — authorization is enforced in the Express layer above. All
+ * functions are async.
+ *
+ * pgvector note: PostgREST moves `vector(512)` as its text form "[f1,f2,...]".
+ * encodeVector/decodeVector convert to and from Float32Array.
+ */
+import { getSupabase } from './supabase.js';
+
+// --- pgvector (de)serialization -------------------------------------------
+
+export function encodeVector(embedding) {
+  const arr = embedding instanceof Float32Array ? embedding : Float32Array.from(embedding);
+  return `[${Array.from(arr).join(',')}]`;
+}
+
+export function decodeVector(text) {
+  if (Array.isArray(text)) return Float32Array.from(text);
+  const inner = String(text).trim().replace(/^\[|\]$/g, '');
+  if (!inner) return new Float32Array(0);
+  return Float32Array.from(inner.split(',').map(Number));
+}
+
+/** Throws on a Supabase error so callers can rely on the data being present. */
+function unwrap({ data, error }, context) {
+  if (error) {
+    const err = new Error(`${context}: ${error.message}`);
+    err.cause = error;
+    throw err;
+  }
+  return data;
+}
+
+// --- profiles (identity mirrors Supabase auth.users) ----------------------
+
+/** Upsert the profile row for a signed-in Supabase user. */
+export async function upsertProfile({ id, email, displayName = null }) {
+  const db = getSupabase();
+  return unwrap(
+    await db
+      .from('heyme_profiles')
+      .upsert({ id, email, display_name: displayName }, { onConflict: 'id' })
+      .select()
+      .single(),
+    'upsertProfile',
+  );
+}
+
+export async function getProfile(id) {
+  const db = getSupabase();
+  const { data, error } = await db.from('heyme_profiles').select('*').eq('id', id).maybeSingle();
+  if (error) throw new Error(`getProfile: ${error.message}`);
+  return data;
+}
+
+export async function getProfileByEmail(email) {
+  const db = getSupabase();
+  const { data, error } = await db
+    .from('heyme_profiles')
+    .select('*')
+    .eq('email', email)
+    .maybeSingle();
+  if (error) throw new Error(`getProfileByEmail: ${error.message}`);
+  return data;
+}
+
+export async function isPlatformAdmin(userId) {
+  const profile = await getProfile(userId);
+  return Boolean(profile?.is_platform_admin);
+}
+
+/** Grant/revoke platform-admin. Service-role only (never reachable by clients). */
+export async function setPlatformAdmin(userId, value) {
+  const db = getSupabase();
+  return unwrap(
+    await db.from('heyme_profiles').update({ is_platform_admin: value }).eq('id', userId).select().single(),
+    'setPlatformAdmin',
+  );
+}
+
+// --- organizations + membership -------------------------------------------
+
+/**
+ * Ensures a signed-in user has a workspace: if they own no organization, create
+ * one and make them its owner. Returns the organization.
+ */
+export async function getOrCreateOrgForUser(userId, name = 'My organization') {
+  const db = getSupabase();
+
+  const existing = unwrap(
+    await db
+      .from('heyme_organization_members')
+      .select('organization_id, role, heyme_organizations(*)')
+      .eq('user_id', userId)
+      .eq('role', 'owner')
+      .limit(1),
+    'getOrCreateOrgForUser.lookup',
+  );
+  if (existing.length > 0) return existing[0].heyme_organizations;
+
+  const org = unwrap(
+    await db.from('heyme_organizations').insert({ name, created_by: userId }).select().single(),
+    'getOrCreateOrgForUser.insertOrg',
+  );
+  unwrap(
+    await db
+      .from('heyme_organization_members')
+      .insert({ organization_id: org.id, user_id: userId, role: 'owner' }),
+    'getOrCreateOrgForUser.insertMember',
+  );
+  return org;
+}
+
+/** Role of a user in an org, or null if not a member. */
+export async function orgRole(userId, organizationId) {
+  const db = getSupabase();
+  const { data } = await db
+    .from('heyme_organization_members')
+    .select('role')
+    .eq('user_id', userId)
+    .eq('organization_id', organizationId)
+    .maybeSingle();
+  return data?.role ?? null;
+}
+
+/** True when the user organizes the event's organization. */
+export async function isEventOrganizer(userId, eventId) {
+  const db = getSupabase();
+  const event = await getEvent(eventId);
+  if (!event) return false;
+  return (await orgRole(userId, event.organization_id)) !== null;
+}
+
+/** True when the user is an authorized participant of the event. */
+export async function isEventParticipant(userId, eventId) {
+  const db = getSupabase();
+  const { data } = await db
+    .from('heyme_event_members')
+    .select('event_id')
+    .eq('user_id', userId)
+    .eq('event_id', eventId)
+    .maybeSingle();
+  return Boolean(data);
+}
+
+export async function addEventMember(eventId, userId) {
+  const db = getSupabase();
+  return unwrap(
+    await db
+      .from('heyme_event_members')
+      .upsert({ event_id: eventId, user_id: userId }, { onConflict: 'event_id,user_id' }),
+    'addEventMember',
+  );
+}
+
+// --- events ----------------------------------------------------------------
+
+export async function createEvent({ organizationId, title, eventDate = null, createdBy }) {
+  const db = getSupabase();
+  return unwrap(
+    await db
+      .from('heyme_events')
+      .insert({ organization_id: organizationId, title, event_date: eventDate, created_by: createdBy })
+      .select()
+      .single(),
+    'createEvent',
+  );
+}
+
+export async function getEvent(eventId) {
+  const db = getSupabase();
+  const { data, error } = await db.from('heyme_events').select('*').eq('id', eventId).maybeSingle();
+  if (error) throw new Error(`getEvent: ${error.message}`);
+  return data;
+}
+
+export async function listEventsForOrg(organizationId) {
+  const db = getSupabase();
+  return unwrap(
+    await db
+      .from('heyme_events')
+      .select('*')
+      .eq('organization_id', organizationId)
+      .order('created_at', { ascending: false }),
+    'listEventsForOrg',
+  );
+}
+
+/** Published, still-available events a participant is authorized for. */
+export async function listPublishedEventsForUser(userId) {
+  const db = getSupabase();
+  const nowIso = new Date().toISOString();
+  return unwrap(
+    await db
+      .from('heyme_events')
+      .select('*, heyme_event_members!inner(user_id)')
+      .eq('heyme_event_members.user_id', userId)
+      .eq('status', 'published')
+      .or(`available_until.is.null,available_until.gt.${nowIso}`),
+    'listPublishedEventsForUser',
+  );
+}
+
+export async function setEventStatus(eventId, status, extra = {}) {
+  const db = getSupabase();
+  return unwrap(
+    await db.from('heyme_events').update({ status, ...extra }).eq('id', eventId).select().single(),
+    'setEventStatus',
+  );
+}
+
+/** Publishes an event and opens its availability window (default 15 days). */
+export async function publishEvent(eventId, { availabilityDays = 15 } = {}) {
+  const now = new Date();
+  const until = new Date(now.getTime() + availabilityDays * 24 * 60 * 60 * 1000);
+  return setEventStatus(eventId, 'published', {
+    published_at: now.toISOString(),
+    available_until: until.toISOString(),
+  });
+}
+
+// --- photos ----------------------------------------------------------------
+
+/** Bulk-insert photo metadata, ignoring ones already recorded for the event. */
+export async function upsertPhotos(eventId, photos) {
+  if (photos.length === 0) return [];
+  const db = getSupabase();
+  const rows = photos.map((p) => ({
+    event_id: eventId,
+    drive_file_id: p.id ?? p.driveFileId,
+    file_name: p.name ?? p.fileName,
+    mime_type: p.mimeType,
+  }));
+  return unwrap(
+    await db
+      .from('heyme_event_photos')
+      .upsert(rows, { onConflict: 'event_id,drive_file_id' })
+      .select(),
+    'upsertPhotos',
+  );
+}
+
+export async function getPhoto(photoId) {
+  const db = getSupabase();
+  const { data, error } = await db
+    .from('heyme_event_photos')
+    .select('*')
+    .eq('id', photoId)
+    .maybeSingle();
+  if (error) throw new Error(`getPhoto: ${error.message}`);
+  return data;
+}
+
+export async function countPhotos(eventId) {
+  const db = getSupabase();
+  const { count, error } = await db
+    .from('heyme_event_photos')
+    .select('*', { count: 'exact', head: true })
+    .eq('event_id', eventId);
+  if (error) throw new Error(`countPhotos: ${error.message}`);
+  return count ?? 0;
+}
+
+/** Removes an event's photos (face_index rows cascade). */
+export async function clearEventPhotos(eventId) {
+  const db = getSupabase();
+  return unwrap(
+    await db.from('heyme_event_photos').delete().eq('event_id', eventId),
+    'clearEventPhotos',
+  );
+}
+
+// --- face index (biometric, service-role only) ----------------------------
+
+/** Insert all faces of one photo. */
+export async function insertFaces(eventId, photoId, faces, { modelTag, expiresAt = null }) {
+  if (faces.length === 0) return [];
+  const db = getSupabase();
+  const rows = faces.map((f) => ({
+    event_id: eventId,
+    photo_id: photoId,
+    face_index: f.faceIndex,
+    embedding: encodeVector(f.embedding),
+    model_tag: modelTag,
+    expires_at: expiresAt,
+  }));
+  return unwrap(await db.from('heyme_face_index').insert(rows), 'insertFaces');
+}
+
+export async function countFaces(eventId) {
+  const db = getSupabase();
+  const { count, error } = await db
+    .from('heyme_face_index')
+    .select('*', { count: 'exact', head: true })
+    .eq('event_id', eventId);
+  if (error) throw new Error(`countFaces: ${error.message}`);
+  return count ?? 0;
+}
+
+/**
+ * Every face in one event, for matching a participant's selfies. Event-scoped
+ * by design — a search never crosses events. Paginated to clear PostgREST's
+ * default 1000-row cap.
+ */
+export async function loadEventEmbeddings(eventId) {
+  const db = getSupabase();
+  const page = 1000;
+  const out = [];
+  for (let from = 0; ; from += page) {
+    const rows = unwrap(
+      await db
+        .from('heyme_face_index')
+        .select('photo_id, face_index, embedding')
+        .eq('event_id', eventId)
+        .range(from, from + page - 1),
+      'loadEventEmbeddings',
+    );
+    for (const r of rows) {
+      out.push({ photoId: r.photo_id, faceIndex: r.face_index, embedding: decodeVector(r.embedding) });
+    }
+    if (rows.length < page) break;
+  }
+  return out;
+}
+
+// --- search sessions + results --------------------------------------------
+
+/**
+ * Records a completed search and the exact photos it may serve. Not a single DB
+ * transaction (PostgREST), so on a failure writing the result set the session
+ * row is cleaned up to avoid a session that authorizes nothing.
+ */
+export async function createSearchSession({ token, eventId, userId, verificationId = null, expiresAt, photoIds }) {
+  const db = getSupabase();
+  const session = unwrap(
+    await db
+      .from('heyme_search_sessions')
+      .insert({ token, event_id: eventId, user_id: userId, verification_id: verificationId, expires_at: expiresAt })
+      .select()
+      .single(),
+    'createSearchSession.session',
+  );
+
+  if (photoIds.length > 0) {
+    const rows = photoIds.map((pid) => ({ search_session_id: session.id, photo_id: pid }));
+    const { error } = await db.from('heyme_search_results').insert(rows);
+    if (error) {
+      await db.from('heyme_search_sessions').delete().eq('id', session.id);
+      throw new Error(`createSearchSession.results: ${error.message}`);
+    }
+  }
+  return session;
+}
+
+/** Active (unexpired) search session owned by this user, or null. */
+export async function getActiveSearchSessionForUser(token, userId) {
+  const db = getSupabase();
+  const nowIso = new Date().toISOString();
+  const { data, error } = await db
+    .from('heyme_search_sessions')
+    .select('*')
+    .eq('token', token)
+    .eq('user_id', userId)
+    .gt('expires_at', nowIso)
+    .maybeSingle();
+  if (error) throw new Error(`getActiveSearchSessionForUser: ${error.message}`);
+  return data;
+}
+
+export async function searchSessionHasPhoto(sessionId, photoId) {
+  const db = getSupabase();
+  const { data } = await db
+    .from('heyme_search_results')
+    .select('photo_id')
+    .eq('search_session_id', sessionId)
+    .eq('photo_id', photoId)
+    .maybeSingle();
+  return Boolean(data);
+}
+
+export async function listSearchSessionPhotos(sessionId) {
+  const db = getSupabase();
+  const rows = unwrap(
+    await db
+      .from('heyme_search_results')
+      .select('heyme_event_photos(id, file_name, mime_type, drive_file_id)')
+      .eq('search_session_id', sessionId),
+    'listSearchSessionPhotos',
+  );
+  return rows.map((r) => r.heyme_event_photos).filter(Boolean);
+}
+
+export async function deleteExpiredSearchSessions() {
+  const db = getSupabase();
+  const nowIso = new Date().toISOString();
+  return unwrap(
+    await db.from('heyme_search_sessions').delete().lt('expires_at', nowIso),
+    'deleteExpiredSearchSessions',
+  );
+}

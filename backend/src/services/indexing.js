@@ -1,8 +1,10 @@
+import fs from 'node:fs';
+import { config } from '../config.js';
 import { getDb } from '../db/database.js';
 import * as queries from '../db/queries.js';
 import { getGoogleDriveService } from './googleDrive.js';
 import { getFaceRecognitionService } from './faceRecognition.js';
-import { ensureDecodableImage, isProcessableImage } from '../utils/imageConverter.js';
+import { ensureDecodableImage, isHeif, isProcessableImage } from '../utils/imageConverter.js';
 import { AppError } from '../middleware/errorHandler.js';
 
 /**
@@ -10,25 +12,28 @@ import { AppError } from '../middleware/errorHandler.js';
  *
  *   Drive folder -> photos -> faces -> embeddings -> SQLite
  *
- * Photos are held in memory only while their faces are measured, then dropped.
- * Nothing is written to disk and nothing is sent back to Drive: the originals
- * stay where the organizer put them.
+ * Photos are held only while their faces are measured, then dropped — a small
+ * file in memory, a large one streamed to a temp file that is deleted straight
+ * after. Nothing is sent back to Drive: the originals stay where the organizer
+ * put them.
  */
-
-/** How many photos to download ahead while the current one is processed. */
-const PREFETCH = 2;
 
 /**
  * Downloads run ahead of face processing so the CPU is not idle waiting on the
  * network. Failures are carried through rather than thrown, so one bad file
  * cannot abort a long run.
+ *
+ * `depth` is how many downloads are kept in flight. 1 serializes download and
+ * processing so only one photo is ever resident — the memory-safe default. It
+ * is clamped to at least 1: a depth of 0 would leave the queue empty forever.
  */
-async function* withPrefetch(items, load, ahead = PREFETCH) {
+async function* withPrefetch(items, load, depth = config.indexing.prefetch) {
+  const inFlight = Math.max(1, depth);
   const queue = [];
   let next = 0;
 
   const fill = () => {
-    while (queue.length < ahead && next < items.length) {
+    while (queue.length < inFlight && next < items.length) {
       const item = items[next];
       next += 1;
       queue.push({
@@ -119,12 +124,36 @@ export class IndexingService {
         photosWithFaces: 0,
       };
 
-      const download = async (file) => {
-        const raw = await this.driveService.downloadFileToBuffer(file.id);
-        return ensureDecodableImage(raw, file);
+      const { maxFileBytes, streamToTempThresholdBytes } = config.indexing;
+
+      // Each photo becomes either an in-memory buffer or a temp file on disk.
+      // A large file streams to disk so its compressed bytes never sit in the
+      // heap; sharp then decodes straight from the path. HEIC must be decoded
+      // whole, so it always takes the buffer path. The loop cleans up after.
+      const prepare = async (file) => {
+        const size = Number(file.size) || 0;
+        if (size && size > maxFileBytes) {
+          throw new AppError(
+            `File is ${Math.round(size / (1024 * 1024))} MB, over the ` +
+              `${Math.round(maxFileBytes / (1024 * 1024))} MB limit`,
+            413,
+          );
+        }
+
+        const canStream = typeof this.driveService.downloadFileToTemp === 'function';
+        if (canStream && !isHeif(file) && size > streamToTempThresholdBytes) {
+          const tempPath = await this.driveService.downloadFileToTemp(file.id, file.name, {
+            maxBytes: maxFileBytes,
+          });
+          return { input: tempPath, cleanup: () => fs.promises.rm(tempPath, { force: true }) };
+        }
+
+        const raw = await this.driveService.downloadFileToBuffer(file.id, { maxBytes: maxFileBytes });
+        const { buffer } = await ensureDecodableImage(raw, file);
+        return { input: buffer, cleanup: () => {} };
       };
 
-      for await (const { item: file, value, error } of withPrefetch(images, download)) {
+      for await (const { item: file, value, error } of withPrefetch(images, prepare)) {
         if (error) {
           stats.failed += 1;
           console.error(`[index] ${file.name}: download failed — ${error.message}`);
@@ -133,7 +162,7 @@ export class IndexingService {
         }
 
         try {
-          const faces = await this.faceService.detectAndEmbed(value.buffer);
+          const faces = await this.faceService.detectAndEmbed(value.input);
           this.#storePhoto(event.id, file, faces);
 
           stats.processed += 1;
@@ -142,6 +171,11 @@ export class IndexingService {
         } catch (err) {
           stats.failed += 1;
           console.error(`[index] ${file.name}: processing failed — ${err.message}`);
+        } finally {
+          // Delete the temp file (if any) and release the buffer before the
+          // next photo is pulled in, so at most one image is ever resident.
+          await value.cleanup();
+          value.input = null;
         }
 
         onProgress?.({ ...stats, current: file.name });

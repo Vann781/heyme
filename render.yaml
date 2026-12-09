@@ -1,93 +1,153 @@
-# Render blueprint: an API service and a static frontend.
+# Render blueprint — two free-tier services on the itadaki17.tech domain:
 #
-# The static site rewrites /api/* to the backend, so the browser only ever
-# talks to one origin. That matters: meritasveer.onrender.com and
-# meritasveer-api.onrender.com are separate sites, and a SameSite=Lax login
-# cookie would not be sent between them. Proxying keeps it first-party and
-# keeps sign-in working in Safari, which blocks third-party cookies outright.
+#   - meritasveer      (static site)  -> photos.itadaki17.tech
+#   - meritasveer-api  (web service)  -> photos-api.itadaki17.tech
 #
-# Secrets are marked sync:false — Render prompts for them instead of storing
-# them here. Never commit real values.
+# These are different ORIGINS but the SAME SITE (shared registrable domain
+# itadaki17.tech). A SameSite=Lax cookie IS sent on cross-origin same-site
+# requests, so the frontend can call the API directly and the login cookie
+# still rides along — provided the cookie is Secure, has Domain=.itadaki17.tech,
+# and the API returns CORS with credentials:true and an explicit allowed origin
+# of https://photos.itadaki17.tech (never "*"). See docs/DEPLOYMENT.md.
 #
-# Memory: the default models need roughly 700 MB while indexing. "standard"
-# (2 GB) is the smallest plan that fits; "starter" (512 MB) will be killed.
-# See the Deploying section of the README.
+# This is NOT the old /api proxy setup. The static site no longer rewrites
+# /api/* to the backend; the browser talks to photos-api.itadaki17.tech
+# directly (VITE_API_URL below).
+#
+# Free-tier realities this file is built around:
+#   - 512 MB RAM, limited CPU, cold starts after ~15 min idle.
+#   - EPHEMERAL filesystem: no persistent disk is attached. The database and
+#     all indexing progress live in Supabase, never on Render's local disk.
+#     Downloaded models live on the ephemeral disk and are re-fetched on every
+#     deploy (that is fine — nothing stateful depends on them surviving).
+#   - Monthly bandwidth / build-minute quotas apply.
+#
+# NEVER switch the API to a Docker runtime and NEVER enable a paid plan here.
+# Secrets are `sync: false` (Render prompts for them, nothing is committed).
 
 services:
+  # --- Backend API: native Node, no Docker --------------------------------
   - type: web
     name: meritasveer-api
     runtime: node
-    plan: standard
+    plan: free
     region: singapore
-    rootDir: backend
-    buildCommand: npm install && npm run models:download
-    startCommand: node src/server.js
+
+    # Root-level npm scripts (see package.json). install:all installs both
+    # workspaces; models:download fetches the ONNX face models (~190 MB) onto
+    # the ephemeral disk. Re-runs on every deploy by design.
+    buildCommand: npm run install:all && npm run models:download
+    startCommand: npm start
     healthCheckPath: /api/health
 
-    # Keeps the database and the downloaded models across deploys.
-    disk:
-      name: data
-      mountPath: /var/data
-      sizeGB: 2
+    # NO persistent disk. Free tier does not offer one, and attaching a disk
+    # makes the service non-free. The DB lives in Supabase (DATABASE_URL).
 
     envVars:
       - key: NODE_VERSION
-        value: "22"
+        value: "22"            # repo requires >=20.11 (import.meta.dirname, test runner)
       - key: NODE_ENV
         value: production
+
+      # Frontend is its own static site, so this process serves API only.
       - key: SERVE_FRONTEND
         value: "false"
-      - key: DATABASE_URL
-        value: /var/data/photo_finder.db
-      - key: MODELS_DIR
-        value: /var/data/models
 
-      # Requests arrive through the static site's proxy, so the browser sees
-      # one origin and the cookie stays first-party.
+      # ---- Cross-origin, same-site cookie + CORS (get this exactly right) ----
+      # Explicit allowed origin — must be the frontend, never "*", because the
+      # API sends credentials. CORS in backend/src/app.js already uses
+      # credentials:true with this origin; only the env value is needed.
+      - key: CORS_ORIGIN
+        value: https://photos.itadaki17.tech
+      - key: FRONTEND_URL
+        value: https://photos.itadaki17.tech
+      # Lax is correct cross-SUBDOMAIN on the same site. Do NOT use "none".
       - key: COOKIE_SAMESITE
         value: lax
+      # Lets the login cookie be sent to photos-api from photos.
+      # REQUIRES a code follow-up: backend/src/utils/session.js must read this
+      # and set `domain` in cookieOptions(). Until then this value is ignored.
+      - key: COOKIE_DOMAIN
+        value: .itadaki17.tech
 
-      - key: GOOGLE_DRIVE_ROOT_FOLDER_ID
+      # ---- Supabase (Postgres + Auth) ----
+      # DATABASE_URL is a Postgres connection string in production (use the
+      # Supabase pooler / port 6543 to survive cold starts on free tier).
+      # NOTE: backend/src/config.js currently treats DATABASE_URL as a SQLite
+      # file path — the SQLite->Postgres migration is a separate workstream and
+      # must land before the API can reach Supabase. See docs/DEPLOYMENT.md.
+      - key: DATABASE_URL
         sync: false
-      - key: GOOGLE_SERVICE_ACCOUNT_JSON
+      - key: SUPABASE_URL
         sync: false
+      - key: SUPABASE_ANON_KEY
+        sync: false
+      - key: SUPABASE_SERVICE_ROLE_KEY   # server-only; never expose to the frontend
+        sync: false
+
+      # ---- Google OAuth (participant sign-in) ----
+      # Deterministic, not a secret — set as a value so it cannot drift.
+      - key: GOOGLE_REDIRECT_URI
+        value: https://photos-api.itadaki17.tech/api/auth/google/callback
       - key: GOOGLE_CLIENT_ID
         sync: false
       - key: GOOGLE_CLIENT_SECRET
         sync: false
-      - key: GOOGLE_REDIRECT_URI
+
+      # ---- Google Drive service account (read-only on organizer folders) ----
+      - key: GOOGLE_DRIVE_ROOT_FOLDER_ID
         sync: false
-      - key: FRONTEND_URL
+      - key: GOOGLE_SERVICE_ACCOUNT_JSON   # paste the whole JSON key (no file upload on Render)
         sync: false
+
+      # ---- Organizers / super-admin bootstrap ----
       - key: ADMIN_EMAILS
         sync: false
 
-      - key: SESSION_SECRET
-        generateValue: true
+      # ---- Face recognition ----
+      # "small" is the free-tier default on purpose. Measured peak RSS with the
+      # "large" set: 351 MB models loaded, ~498 MB running a search — that is
+      # already within a hair of the 512 MB cap and will be OOM-killed under any
+      # concurrency. The "large" set likely will NOT fit the free tier at
+      # runtime. Either keep FACE_MODEL=small (recalibrate the threshold and
+      # verify accuracy on your own photos) or run inference on the organizer's
+      # local machine. Do not assume "large" fits. (Indexing never runs here.)
+      - key: FACE_MODEL
+        value: small
       - key: FACE_MATCH_THRESHOLD
-        value: "0.40"
+        value: "0.40"           # recalibrate with `npm run calibrate` if FACE_MODEL changes
       - key: SEARCH_SESSION_TTL_MINUTES
         value: "120"
 
+      # Signs the login cookie. Render generates and stores it; rotating it logs
+      # everyone out.
+      - key: SESSION_SECRET
+        generateValue: true
+
+      # ---- Cloudflare Turnstile (anti-abuse) — placeholder ----
+      # Not wired into the backend yet (code follow-up). Declared so the value
+      # has a home once it is. See docs/DEPLOYMENT.md.
+      - key: TURNSTILE_SECRET_KEY
+        sync: false
+
+  # --- Frontend: static site ----------------------------------------------
   - type: web
     name: meritasveer
     runtime: static
-    rootDir: frontend
-    buildCommand: npm install --include=dev && npm run build
-    staticPublishPath: dist
+
+    buildCommand: npm run install:all && npm run build:frontend
+    staticPublishPath: frontend/dist
 
     envVars:
-      # Empty means "same origin" — calls go to /api on this host and are
-      # proxied to the backend by the rewrite below.
+      - key: NODE_VERSION
+        value: "22"
+      # The app calls the API on its own subdomain. Baked in at build time.
       - key: VITE_API_URL
-        value: ""
+        value: https://photos-api.itadaki17.tech
 
     routes:
-      # Order matters: the API rule has to come before the catch-all.
-      - type: rewrite
-        source: /api/*
-        destination: https://meritasveer-api.onrender.com/api/*
-      # Client-side routes such as /events/3 are served by the app shell.
+      # SPA fallback: client-side routes such as /events/3 are served by the
+      # app shell. No /api rule here — API calls go straight to photos-api.
       - type: rewrite
         source: /*
         destination: /index.html

@@ -1,28 +1,31 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { api } from '../services/api.js';
 import { Button, Notice, Screen, Spinner } from '../components/Screen.jsx';
 
 const STATUS_TEXT = {
-  pending: 'Not processed',
+  draft: 'Draft',
+  source_connected: 'Drive connected',
   indexing: 'Processing',
-  ready: 'Ready',
-  failed: 'Failed',
+  ready: 'Ready to publish',
+  published: 'Published',
+  archived: 'Archived',
+  expired: 'Expired',
 };
 
 export function AdminPage() {
+  const [org, setOrg] = useState(null);
   const [events, setEvents] = useState([]);
-  const [busyWith, setBusyWith] = useState(null);
   const [error, setError] = useState(null);
   const [loading, setLoading] = useState(true);
-  const [syncing, setSyncing] = useState(false);
-  const timer = useRef(null);
+  const [title, setTitle] = useState('');
+  const [creating, setCreating] = useState(false);
 
   const refresh = useCallback(async () => {
     try {
       const data = await api.adminEvents();
+      setOrg(data.organization);
       setEvents(data.events);
-      setBusyWith(data.busyWith);
       setError(null);
     } catch (err) {
       setError(err.message);
@@ -33,68 +36,54 @@ export function AdminPage() {
 
   useEffect(() => {
     refresh();
-    return () => clearTimeout(timer.current);
   }, [refresh]);
 
-  // Poll only while something is processing. No polling when idle.
-  useEffect(() => {
-    if (busyWith === null) return undefined;
-    timer.current = setTimeout(refresh, 3000);
-    return () => clearTimeout(timer.current);
-  }, [busyWith, events, refresh]);
-
-  async function indexEvent(eventId) {
+  async function createEvent(e) {
+    e.preventDefault();
+    if (!title.trim()) return;
+    setCreating(true);
     try {
-      await api.indexEvent(eventId);
-      await refresh();
-    } catch (err) {
-      setError(err.message);
-    }
-  }
-
-  async function sync() {
-    setSyncing(true);
-    try {
-      await api.syncEvents();
+      await api.createEvent(title.trim());
+      setTitle('');
       await refresh();
     } catch (err) {
       setError(err.message);
     } finally {
-      setSyncing(false);
+      setCreating(false);
     }
   }
 
-  const indexed = events.filter((event) => event.status === 'ready').length;
-  const pending = events.length - indexed;
+  async function publish(eventId) {
+    try {
+      await api.publishEvent(eventId);
+      await refresh();
+    } catch (err) {
+      setError(err.message);
+    }
+  }
 
   return (
     <Screen
       width="wide"
-      title="Events"
-      subtitle="Photos have to be processed once before participants can be found in them."
+      title="Your events"
+      subtitle={org ? org.name : 'Create an event, connect its photos, then publish it.'}
       back={
         <Link to="/events" className="text-sm text-muted hover:text-ink">
           Participant view
         </Link>
       }
-      action={
-        <button
-          type="button"
-          onClick={sync}
-          disabled={syncing}
-          className="text-muted hover:text-ink disabled:opacity-50"
-        >
-          {syncing ? 'Checking…' : 'Check Drive'}
-        </button>
-      }
     >
-      {/* One summary line rather than three metric tiles. */}
-      {!loading && (
-        <p className="text-[15px] text-ink-soft">
-          {indexed} of {events.length} processed
-          {pending > 0 && <span className="text-muted"> · {pending} left to do</span>}
-        </p>
-      )}
+      <form onSubmit={createEvent} className="flex gap-3">
+        <input
+          value={title}
+          onChange={(e) => setTitle(e.target.value)}
+          placeholder="New event name"
+          className="min-w-0 flex-1 rounded-md border border-line-strong bg-surface px-3 py-2 text-[15px] outline-none focus:border-muted"
+        />
+        <Button type="submit" disabled={creating || !title.trim()}>
+          {creating ? 'Adding…' : 'Create event'}
+        </Button>
+      </form>
 
       {error && (
         <div className="mt-5">
@@ -103,9 +92,13 @@ export function AdminPage() {
       )}
 
       {loading && (
-        <p className="flex items-center gap-2.5 text-[15px] text-muted">
+        <p className="mt-6 flex items-center gap-2.5 text-[15px] text-muted">
           <Spinner /> Loading
         </p>
+      )}
+
+      {!loading && events.length === 0 && (
+        <p className="mt-8 text-[15px] text-ink-soft">No events yet. Create your first one above.</p>
       )}
 
       <ul className="-mx-3 mt-6">
@@ -114,50 +107,33 @@ export function AdminPage() {
             <div className="flex items-center gap-4 px-3 py-3.5">
               <div className="min-w-0 flex-1">
                 <p className="truncate text-[15px]">{event.name}</p>
-
                 <p className="mt-0.5 text-sm text-muted">
-                  {event.status === 'ready' ? (
-                    <>
-                      {event.photoCount} photos, {event.faceCount} faces
-                    </>
-                  ) : (
-                    <span className={event.status === 'failed' ? 'text-accent' : undefined}>
-                      {STATUS_TEXT[event.status] ?? event.status}
-                    </span>
-                  )}
+                  {STATUS_TEXT[event.status] ?? event.status}
+                  {event.photoCount > 0 && <> · {event.photoCount} photos, {event.faceCount} faces</>}
                 </p>
-
-                {event.status === 'indexing' && event.progress?.total ? (
-                  <p className="mt-1 text-sm tabular-nums text-muted">
-                    {event.progress.processed} of {event.progress.total} photos ·{' '}
-                    {event.progress.faces} faces
-                  </p>
-                ) : null}
-
-                {event.status === 'failed' && event.progress?.error && (
-                  <p className="mt-1 text-sm text-muted">{event.progress.error}</p>
-                )}
               </div>
 
-              <Button
-                variant="secondary"
-                type="button"
-                disabled={busyWith !== null}
-                onClick={() => indexEvent(event.id)}
-                className="shrink-0 px-3 py-1.5 text-sm"
-              >
-                {event.status === 'ready' ? 'Redo' : 'Process'}
-              </Button>
+              {event.status !== 'published' ? (
+                <Button
+                  variant="secondary"
+                  type="button"
+                  onClick={() => publish(event.id)}
+                  className="shrink-0 px-3 py-1.5 text-sm"
+                >
+                  Publish
+                </Button>
+              ) : (
+                <span className="shrink-0 text-sm text-muted">Live</span>
+              )}
             </div>
           </li>
         ))}
       </ul>
 
-      {busyWith !== null && (
-        <p className="mt-6 text-sm text-muted">
-          Events are processed one at a time. The other buttons come back when this finishes.
-        </p>
-      )}
+      <p className="mt-10 max-w-lg text-sm leading-relaxed text-muted">
+        Photo processing runs in the HeyMe indexer on your own computer against your
+        connected Google Drive folder. Connecting Drive and indexing are set up next.
+      </p>
     </Screen>
   );
 }

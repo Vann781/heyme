@@ -7,16 +7,19 @@
   "scripts": {
     "start": "node src/server.js",
     "dev": "node --watch src/server.js",
-    "test": "node --test \"tests/**/*.test.js\"",
+    "test": "node --test --test-concurrency=1 \"tests/**/*.test.js\"",
     "test:drive": "node scripts/test-drive.js",
     "test:heic": "node scripts/test-heic.js",
     "models:download": "node scripts/download-models.js",
     "test:face": "node scripts/test-face.js",
     "calibrate": "node scripts/calibrate-threshold.js",
     "test:search": "node scripts/test-search.js",
-    "index": "node scripts/index-event.js"
+    "index": "node scripts/index-event.js",
+    "benchmark": "node scripts/benchmark-indexing.js",
+    "test:supabase": "node scripts/test-supabase.js"
   },
   "dependencies": {
+    "@supabase/supabase-js": "^2.120.0",
     "better-sqlite3": "^11.10.0",
     "cors": "^2.8.5",
     "dotenv": "^16.4.7",

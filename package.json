@@ -16,7 +16,8 @@
     "calibrate": "cd backend && npm run calibrate",
     "test:face": "cd backend && npm run test:face",
     "test:heic": "cd backend && npm run test:heic",
-    "test:search": "cd backend && npm run test:search"
+    "test:search": "cd backend && npm run test:search",
+    "benchmark": "cd backend && npm run benchmark --"
   },
   "engines": {
     "node": ">=20.11"

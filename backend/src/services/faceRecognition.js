@@ -1,5 +1,4 @@
 import fs from 'node:fs';
-import os from 'node:os';
 import path from 'node:path';
 import ort from 'onnxruntime-node';
 import sharp from 'sharp';
@@ -79,16 +78,29 @@ const ARCFACE_REFERENCE = [
 
 const DEFAULTS = {
   /** Photos are worked on at this size — faces stay legible, memory stays sane. */
-  maxWorkingSize: 1600,
+  maxWorkingSize: config.image.maxWorkingSize,
+  /** Decoded-pixel ceiling, checked before decode — a decompression-bomb guard. */
+  maxPixels: config.image.maxPixels,
   /** Detector confidence. Lower finds more faces and more false positives. */
   detectionThreshold: 0.5,
   /** Overlapping detections above this IoU are merged. */
   nmsThreshold: 0.4,
   /** Faces smaller than this (in working-image pixels) are too blurry to embed. */
   minFaceSize: 32,
-  /** CPU threads per inference. More than 8 stops helping on this workload. */
-  threads: Math.min(8, Math.max(1, os.cpus().length - 1)),
+  /** CPU threads per inference — kept low for small hosts (see config). */
+  threads: config.faceThreads,
 };
+
+/** Frees ORT tensors once their data has been read, where the API allows it. */
+function disposeTensors(...items) {
+  for (const item of items) {
+    if (!item) continue;
+    const tensors = typeof item.dispose === 'function' ? [item] : Object.values(item);
+    for (const tensor of tensors) {
+      if (tensor && typeof tensor.dispose === 'function') tensor.dispose();
+    }
+  }
+}
 
 export class FaceRecognitionError extends Error {
   constructor(message, cause) {
@@ -133,11 +145,33 @@ export class FaceRecognitionService {
 
   /**
    * Decodes an image to raw RGB, honouring EXIF rotation (phone photos are
-   * routinely stored sideways) and capping the size we work at.
+   * routinely stored sideways) and capping the size we work at. Accepts a
+   * Buffer or a path on disk; a path lets sharp read straight from the file so
+   * the compressed bytes never enter the JS heap.
    */
-  async #toWorkingImage(imageBuffer) {
+  async #toWorkingImage(input) {
     try {
-      const { data, info } = await sharp(imageBuffer)
+      // limitInputPixels makes libvips itself refuse a decompression bomb, and
+      // sequentialRead lets it shrink-on-load so a 12 MP source is downscaled
+      // during decode rather than fully materialized first.
+      const image = sharp(input, {
+        limitInputPixels: this.options.maxPixels,
+        sequentialRead: true,
+      });
+
+      // Inspect the header before committing to a decode: a corrupt or absurdly
+      // large image is rejected cheaply here, not after hundreds of megabytes of
+      // pixels have been allocated.
+      const meta = await image.metadata();
+      const pixels = (meta.width ?? 0) * (meta.height ?? 0);
+      if (pixels > this.options.maxPixels) {
+        throw new FaceRecognitionError(
+          `Image is ${Math.round(pixels / 1e6)} MP, over the ` +
+            `${Math.round(this.options.maxPixels / 1e6)} MP limit`,
+        );
+      }
+
+      const { data, info } = await image
         .rotate()
         .resize({
           width: this.options.maxWorkingSize,
@@ -151,6 +185,7 @@ export class FaceRecognitionService {
 
       return { data, width: info.width, height: info.height };
     } catch (err) {
+      if (err instanceof FaceRecognitionError) throw err;
       throw new FaceRecognitionError('Could not decode image', err);
     }
   }
@@ -275,8 +310,12 @@ export class FaceRecognitionService {
   async #detectInWorkingImage(image) {
     const { tensor, scale } = await this.#toDetectorInput(image);
     const outputs = await this.detector.run({ [this.detector.inputNames[0]]: tensor });
+    const faces = this.#decodeDetections(outputs, scale);
 
-    return this.#decodeDetections(outputs, scale)
+    // decodeDetections has copied everything it needs out of the raw buffers.
+    disposeTensors(tensor, outputs);
+
+    return faces
       .filter((face) => {
         const width = face.box[2] - face.box[0];
         const height = face.box[3] - face.box[1];
@@ -318,7 +357,11 @@ export class FaceRecognitionService {
     await this.load();
     const input = this.#alignFace(image, face.landmarks);
     const outputs = await this.recognizer.run({ [this.recognizer.inputNames[0]]: input });
-    return normalize(Object.values(outputs)[0].data);
+
+    // normalize copies into a fresh array, so the ORT buffers can go now.
+    const embedding = normalize(Object.values(outputs)[0].data);
+    disposeTensors(input, outputs);
+    return embedding;
   }
 
   /**

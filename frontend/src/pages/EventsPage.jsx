@@ -20,7 +20,9 @@ export function EventsPage() {
 
   // An event with no recognisable faces cannot return results, so it is not
   // offered — better than letting someone search and always find nothing.
-  const ready = events.filter((event) => event.status === 'ready' && event.faceCount > 0);
+  const ready = events.filter(
+    (event) => ['ready', 'published'].includes(event.status) && event.faceCount > 0,
+  );
   const preparing = events.filter((event) => !ready.includes(event));
 
   return (

@@ -1,70 +1,65 @@
 import { Router } from 'express';
 import { randomBytes } from 'node:crypto';
 import { config } from '../config.js';
-import { getDb } from '../db/database.js';
-import * as queries from '../db/queries.js';
 import { AppError } from '../middleware/errorHandler.js';
 import { selfieUpload } from '../middleware/upload.js';
 import { rateLimit } from '../middleware/rateLimit.js';
 import { validateAndEmbedSelfies } from '../utils/selfieValidation.js';
 import { getFaceRecognitionService } from '../services/faceRecognition.js';
 import { getMatchingService } from '../services/matching.js';
+import * as repo from '../db/heyme.js';
 
+/**
+ * Participant-facing events. A participant sees only events they are authorized
+ * for (heyme_event_members); authorization is checked server-side on every
+ * route. Event ids are UUIDs. Drive file ids never leave the server.
+ */
 const router = Router();
 
-// Events come from the database rather than Drive: participants see internal
-// IDs, never Drive folder IDs. Run `npm run index -- --list` to populate it.
+/** GET /api/events — published events this participant may search. */
+router.get('/', async (req, res) => {
+  const events = await repo.listPublishedEventsForUser(req.user.id);
 
-/** GET /api/events — events discovered from Drive, with indexing status. */
-router.get('/', (req, res) => {
-  const events = queries.listEvents(getDb()).map((event) => ({
-    id: event.id,
-    name: event.name,
-    status: event.status,
-    photoCount: event.photo_count,
-    // No faces means nobody can be found here, whatever the photo count says.
-    faceCount: event.face_count,
-  }));
-
-  res.json(events);
+  const withCounts = await Promise.all(
+    events.map(async (event) => ({
+      id: event.id,
+      name: event.title,
+      status: event.status,
+      eventDate: event.event_date,
+      photoCount: await repo.countPhotos(event.id),
+      faceCount: await repo.countFaces(event.id),
+    })),
+  );
+  res.json(withCounts);
 });
 
-/** GET /api/events/:eventId — one event. */
-router.get('/:eventId', (req, res) => {
-  const event = queries.getEvent(getDb(), Number(req.params.eventId));
+/** Loads an event the participant is authorized for, or throws. */
+async function authorizedEvent(req) {
+  const event = await repo.getEvent(req.params.eventId);
   if (!event) throw new AppError('Event not found', 404);
 
+  const allowed =
+    (await repo.isEventParticipant(req.user.id, event.id)) ||
+    (await repo.isEventOrganizer(req.user.id, event.id));
+  if (!allowed) throw new AppError('You do not have access to this event.', 403);
+
+  return event;
+}
+
+/** GET /api/events/:eventId — one event. */
+router.get('/:eventId', async (req, res) => {
+  const event = await authorizedEvent(req);
   res.json({
     id: event.id,
-    name: event.name,
+    name: event.title,
     status: event.status,
-    photoCount: queries.countPhotos(getDb(), event.id),
+    photoCount: await repo.countPhotos(event.id),
   });
 });
 
 /**
- * GET /api/events/:eventId/photos — indexed photo metadata.
- * Drive file IDs stay on the server; only internal IDs are returned.
- */
-router.get('/:eventId/photos', (req, res) => {
-  const db = getDb();
-  const event = queries.getEvent(db, Number(req.params.eventId));
-  if (!event) throw new AppError('Event not found', 404);
-
-  const photos = queries.listPhotos(db, event.id).map((photo) => ({
-    id: photo.id,
-    name: photo.file_name,
-    mimeType: photo.mime_type,
-  }));
-
-  res.json(photos);
-});
-
-/**
- * POST /api/events/:eventId/search
- *
- * Three selfies in, matching photo IDs out. Only this event is searched.
- * Confidence scores stay on the server: participants see photos, not numbers.
+ * POST /api/events/:eventId/search — three selfies in, matching photo ids out.
+ * Only this event is searched. Scores stay on the server.
  */
 const searchLimit = rateLimit({
   windowMs: 10 * 60 * 1000,
@@ -73,43 +68,35 @@ const searchLimit = rateLimit({
 });
 
 router.post('/:eventId/search', searchLimit, selfieUpload, async (req, res) => {
-  const eventId = Number(req.params.eventId);
-  const event = queries.getEvent(getDb(), eventId);
-  if (!event) throw new AppError('Event not found', 404);
-
-  if (event.status !== 'ready') {
+  const event = await authorizedEvent(req);
+  if (!['ready', 'published'].includes(event.status)) {
     throw new AppError('This event is still being prepared. Please try again later.', 409);
   }
 
   const selfieEmbeddings = await validateAndEmbedSelfies(req.files, getFaceRecognitionService());
-  const result = getMatchingService().findMatches(selfieEmbeddings, event.id);
+  const result = await getMatchingService().findMatches(selfieEmbeddings, event.id);
 
   console.log(
-    `[search] event ${event.id} "${event.name}": ${result.matches.length} matches ` +
+    `[search] event ${event.id} "${event.title}": ${result.matches.length} matches ` +
       `from ${result.searched.faces} faces in ${result.searched.photos} photos`,
   );
 
-  const db = getDb();
-  queries.deleteExpiredSearchSessions(db);
+  await repo.deleteExpiredSearchSessions();
 
-  // The token is what authorizes fetching these photos, and only these.
-  const expiresAt = new Date(
-    Date.now() + config.searchSessionTtlMinutes * 60_000,
-  ).toISOString();
-
-  const session = queries.createSearchSession(db, {
+  const expiresAt = new Date(Date.now() + config.searchSessionTtlMinutes * 60_000).toISOString();
+  const session = await repo.createSearchSession({
     token: randomBytes(32).toString('base64url'),
     eventId: event.id,
     userId: req.user.id,
     expiresAt,
-    photoIds: result.matches.map((match) => match.photoId),
+    photoIds: result.matches.map((m) => m.photoId),
   });
 
   res.json({
     searchId: session.token,
     expiresAt: session.expires_at,
     event: result.event,
-    matches: result.matches.map((match) => ({ photoId: match.photoId })),
+    matches: result.matches.map((m) => ({ photoId: m.photoId })),
   });
 });
 

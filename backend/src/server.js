@@ -1,33 +1,23 @@
 import app from './app.js';
 import { config } from './config.js';
-import { initDb } from './db/database.js';
-import * as queries from './db/queries.js';
-import { getIndexingService } from './services/indexing.js';
+import { sweepTempDir } from './services/googleDrive.js';
 
-const db = initDb();
-
-// Nothing is indexing immediately after a restart, so any event still marked
-// "indexing" was interrupted. Mark it failed so it can be retried.
-const interrupted = queries.resetInterruptedIndexing(db);
-if (interrupted > 0) {
-  console.warn(`${interrupted} interrupted index run(s) marked as failed.`);
+// An interrupted indexing run can leave half-downloaded temp files behind. On an
+// ephemeral host they vanish with the box, but a restart-in-place would keep
+// accumulating them, so sweep anything stale at startup.
+const sweptTempFiles = sweepTempDir();
+if (sweptTempFiles > 0) {
+  console.warn(`Swept ${sweptTempFiles} abandoned temp file(s).`);
 }
 
-app.listen(config.port, async () => {
-  console.log(`Event Photo Finder API listening on http://localhost:${config.port}`);
+app.listen(config.port, () => {
+  console.log(`HeyMe API listening on http://localhost:${config.port}`);
   console.log(`Health check: http://localhost:${config.port}/api/health`);
 
-  if (!config.googleDrive.rootFolderId) {
-    console.warn('Warning: GOOGLE_DRIVE_ROOT_FOLDER_ID is not set — /api/events will be empty.');
-    return;
+  if (!config.supabase.url || !config.supabase.serviceRoleKey) {
+    console.warn('Warning: SUPABASE_URL / SUPABASE_SERVICE_ROLE_KEY not set — the data layer will not work.');
   }
-
-  // Pick up folders added in Drive since the last run. Best effort: the API
-  // still serves whatever is already in the database if Drive is unreachable.
-  try {
-    const { total, added } = await getIndexingService().syncEvents();
-    console.log(`Events synced from Drive: ${total} total${added ? `, ${added} new` : ''}`);
-  } catch (err) {
-    console.warn(`Warning: could not sync events from Drive — ${err.message}`);
+  if (!config.googleDrive.serviceAccountJson && !config.googleDrive.serviceAccountKeyFile) {
+    console.warn('Note: no Google Drive service account configured — photo indexing/delivery will be unavailable.');
   }
 });

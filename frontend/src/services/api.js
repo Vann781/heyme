@@ -58,10 +58,16 @@ function searchEvent(eventId, selfies, { onUploadProgress } = {}) {
 }
 
 export const api = {
-  loginUrl: `${API_URL}/api/auth/google`,
-
   me: () => request('/api/auth/me'),
   logout: () => request('/api/auth/logout', { method: 'POST' }),
+
+  // Exchange a Supabase access token for the backend's httpOnly session cookie.
+  exchangeSession: (accessToken) =>
+    request('/api/auth/session', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ access_token: accessToken }),
+    }),
 
   events: () => request('/api/events'),
   event: (eventId) => request(`/api/events/${eventId}`),
@@ -69,9 +75,21 @@ export const api = {
 
   results: (searchId) => request(`/api/searches/${searchId}`),
 
-  // Organizer only — the backend enforces the ADMIN_EMAILS allowlist.
+  // Organizer — any signed-in user manages their own organization's events.
   adminEvents: () => request('/api/admin/events'),
-  syncEvents: () => request('/api/admin/events/sync', { method: 'POST' }),
+  createEvent: (title, eventDate) =>
+    request('/api/admin/events', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ title, eventDate }),
+    }),
+  publishEvent: (eventId) => request(`/api/admin/events/${eventId}/publish`, { method: 'POST' }),
+  addEventMember: (eventId, email) =>
+    request(`/api/admin/events/${eventId}/members`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ email }),
+    }),
   indexEvent: (eventId) => request(`/api/admin/events/${eventId}/index`, { method: 'POST' }),
 
   // Photo bytes come through the backend; the browser sends the login cookie

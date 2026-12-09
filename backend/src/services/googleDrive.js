@@ -1,5 +1,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
+import { Transform } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
 import { google } from 'googleapis';
 import { config } from '../config.js';
@@ -176,7 +177,7 @@ export class GoogleDriveService {
       for (const folderId of level) {
         const files = await this.#listAll(
           `'${folderId}' in parents and trashed = false`,
-          'id, name, mimeType',
+          'id, name, mimeType, size',
         );
 
         for (const file of files) {
@@ -184,7 +185,14 @@ export class GoogleDriveService {
             next.push(file.id);
           } else if (file.mimeType?.startsWith('image/') && !seen.has(file.id)) {
             seen.add(file.id);
-            photos.push({ id: file.id, name: file.name, mimeType: file.mimeType });
+            // size lets indexing reject or stream oversized files before any
+            // bytes are pulled. Drive reports it as a string of bytes.
+            photos.push({
+              id: file.id,
+              name: file.name,
+              mimeType: file.mimeType,
+              size: file.size ? Number(file.size) : null,
+            });
           }
         }
       }
@@ -232,33 +240,94 @@ export class GoogleDriveService {
   }
 
   /**
-   * File contents in memory — used by indexing, which never keeps the bytes.
+   * File contents in memory — used by the delivery path and small downloads.
    * The retry wraps the whole download because connections drop mid-stream.
+   * The byte counter aborts a file that runs past maxBytes instead of letting
+   * one oversized image exhaust the heap.
    */
-  async downloadFileToBuffer(fileId) {
+  async downloadFileToBuffer(fileId, { maxBytes = config.indexing.maxFileBytes } = {}) {
     return withRetry(async () => {
       const stream = await this.downloadFile(fileId);
       const chunks = [];
-      for await (const chunk of stream) chunks.push(chunk);
+      let total = 0;
+      for await (const chunk of stream) {
+        total += chunk.length;
+        if (maxBytes && total > maxBytes) {
+          stream.destroy();
+          throw new AppError(overSizeMessage(maxBytes), 413);
+        }
+        chunks.push(chunk);
+      }
       return Buffer.concat(chunks);
     });
   }
 
   /**
-   * Downloads a file to a temporary location for processing.
-   * The caller is responsible for deleting it — images are never kept.
+   * Streams a file to a temporary location for processing, so its compressed
+   * bytes never sit in the JS heap. The caller deletes it — images are never
+   * kept. A file past maxBytes is aborted and the partial temp file removed.
    */
-  async downloadFileToTemp(fileId, fileName = fileId) {
+  async downloadFileToTemp(fileId, fileName = fileId, { maxBytes = config.indexing.maxFileBytes } = {}) {
     fs.mkdirSync(this.tempDir, { recursive: true });
     const tempPath = path.join(this.tempDir, `${Date.now()}-${path.basename(fileName)}`);
 
-    await withRetry(async () => {
-      const stream = await this.downloadFile(fileId);
-      await pipeline(stream, fs.createWriteStream(tempPath));
-    });
+    try {
+      await withRetry(async () => {
+        const stream = await this.downloadFile(fileId);
+        let total = 0;
+        const limit = new Transform({
+          transform(chunk, _encoding, callback) {
+            total += chunk.length;
+            if (maxBytes && total > maxBytes) {
+              callback(new AppError(overSizeMessage(maxBytes), 413));
+              return;
+            }
+            callback(null, chunk);
+          },
+        });
+        await pipeline(stream, limit, fs.createWriteStream(tempPath));
+      });
+    } catch (err) {
+      await fs.promises.rm(tempPath, { force: true });
+      throw err;
+    }
 
     return tempPath;
   }
+}
+
+/** A user-safe message for a file that exceeds the configured byte ceiling. */
+function overSizeMessage(maxBytes) {
+  return `File is larger than the ${Math.round(maxBytes / (1024 * 1024))} MB limit`;
+}
+
+/**
+ * Deletes files left in the temp dir by an interrupted run. Called at startup:
+ * anything still here is abandoned, so files older than maxAgeMs are removed.
+ * Best effort — a file that vanishes mid-sweep is ignored.
+ */
+export function sweepTempDir(tempDir = config.tempDir, maxAgeMs = 60 * 60 * 1000) {
+  let names;
+  try {
+    names = fs.readdirSync(tempDir);
+  } catch {
+    return 0; // no temp dir yet — nothing to sweep
+  }
+
+  const now = Date.now();
+  let removed = 0;
+  for (const name of names) {
+    const full = path.join(tempDir, name);
+    try {
+      if (now - fs.statSync(full).mtimeMs > maxAgeMs) {
+        fs.rmSync(full, { force: true, recursive: true });
+        removed += 1;
+      }
+    } catch {
+      // ignore — another worker may have removed it first
+    }
+  }
+  return removed;
 }
 
 let instance = null;

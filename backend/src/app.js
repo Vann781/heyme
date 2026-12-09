@@ -9,7 +9,7 @@ import eventRoutes from './routes/events.js';
 import photoRoutes from './routes/photos.js';
 import adminRoutes from './routes/admin.js';
 import { errorHandler, notFoundHandler } from './middleware/errorHandler.js';
-import { attachUser, requireAdmin, requireAuth } from './middleware/auth.js';
+import { attachUser, requireAuth } from './middleware/auth.js';
 
 /**
  * `services` lets tests substitute Google Drive. In normal use the routes fall
@@ -37,8 +37,9 @@ export function createApp(services = {}) {
   app.use('/api/events', requireAuth, eventRoutes);
   app.use('/api/searches', requireAuth, photoRoutes);
 
-  // Organizers only.
-  app.use('/api/admin', requireAdmin, adminRoutes);
+  // Organizers: any signed-in user manages their own organization's events;
+  // per-event authorization is enforced inside the routes.
+  app.use('/api/admin', requireAuth, adminRoutes);
 
   // In production the built frontend is served from here too, so the browser
   // sees one origin and the session cookie is never treated as third-party.

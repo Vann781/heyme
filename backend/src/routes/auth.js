@@ -1,129 +1,74 @@
 import { Router } from 'express';
-import { randomBytes } from 'node:crypto';
-import { google } from 'googleapis';
 import { config } from '../config.js';
-import { getDb } from '../db/database.js';
-import * as queries from '../db/queries.js';
 import { AppError } from '../middleware/errorHandler.js';
 import { isAdminEmail } from '../middleware/auth.js';
-import {
-  SESSION_COOKIE,
-  cookieOptions,
-  createSessionToken,
-  readCookie,
-} from '../utils/session.js';
+import { getSupabase } from '../db/supabase.js';
+import * as repo from '../db/heyme.js';
+import { SESSION_COOKIE, cookieOptions, createSessionToken } from '../utils/session.js';
 
 /**
- * Google sign-in for participants.
+ * Authentication, brokered by Supabase Auth (Google OAuth is configured in the
+ * Supabase dashboard). The browser signs in with Supabase, then hands the
+ * resulting access token to this backend ONCE:
  *
- *   /api/auth/google -> Google consent -> /api/auth/google/callback -> cookie
+ *   POST /api/auth/session  { access_token }
+ *     -> verify the token with Supabase
+ *     -> upsert the profile row
+ *     -> set our own signed, httpOnly cookie  (token never touches localStorage)
  *
- * This is a separate Google identity from the service account that reads the
- * organizer's Drive: this one only says who the participant is. The client
- * secret never leaves the backend.
+ * After that, the httpOnly cookie is the credential and the frontend can drop
+ * its Supabase session. The cookie is unreadable by JavaScript, so an injected
+ * script cannot steal a login.
  */
 const router = Router();
 
-const OAUTH_SCOPES = ['openid', 'email', 'profile'];
-const STATE_COOKIE = 'eps_oauth_state';
-
-/**
- * Where Google sends the participant back to. Configured explicitly when the
- * frontend runs on its own host; otherwise worked out from the request, so a
- * fresh deployment needs no extra setting. Must match a redirect URI
- * registered on the OAuth client either way.
- */
-function callbackUrl(req) {
-  if (config.googleOAuth.redirectUri) return config.googleOAuth.redirectUri;
-
-  const protocol = req.get('x-forwarded-proto') ?? req.protocol;
-  return `${protocol}://${req.get('host')}/api/auth/google/callback`;
+/** Pulls the access token from the JSON body or an Authorization header. */
+function readAccessToken(req) {
+  if (req.body?.access_token) return String(req.body.access_token);
+  const header = req.get('authorization');
+  if (header?.startsWith('Bearer ')) return header.slice(7);
+  return null;
 }
 
-function oauthClient(req) {
-  const { clientId, clientSecret } = config.googleOAuth;
+/** POST /api/auth/session — exchange a Supabase token for the login cookie. */
+router.post('/session', async (req, res) => {
+  const accessToken = readAccessToken(req);
+  if (!accessToken) throw new AppError('No sign-in token provided.', 400);
 
-  if (!clientId || !clientSecret) {
-    throw new AppError('Google sign-in is not configured on this server.', 503);
+  const { data, error } = await getSupabase().auth.getUser(accessToken);
+  if (error || !data?.user) throw new AppError('Sign-in could not be verified. Please try again.', 401);
+
+  const { id, email, user_metadata: meta = {} } = data.user;
+  if (!id || !email) throw new AppError('Google did not return an account. Please try again.', 400);
+
+  // Bootstrap: an email in ADMIN_EMAILS becomes a platform admin on first login.
+  const bootstrapAdmin = isAdminEmail(email, config.adminEmails);
+  const profile = await repo.upsertProfile({
+    id,
+    email,
+    displayName: meta.full_name ?? meta.name ?? null,
+  });
+  if (bootstrapAdmin && !profile.is_platform_admin) {
+    await repo.setPlatformAdmin(id, true);
   }
-  return new google.auth.OAuth2(clientId, clientSecret, callbackUrl(req));
-}
+  const isAdmin = bootstrapAdmin || Boolean(profile.is_platform_admin);
 
-/** Where to land after signing in: this same site when it serves the pages. */
-function homeUrl() {
-  return config.serveFrontend ? '/' : config.frontendUrl;
-}
-
-/** GET /api/auth/google — start the login flow. */
-router.get('/google', (req, res) => {
-  const client = oauthClient(req);
-
-  // Random state, echoed back by Google, so another site cannot trigger a
-  // login callback on a visitor's behalf.
-  const state = randomBytes(16).toString('base64url');
-  res.cookie(STATE_COOKIE, state, { ...cookieOptions({ days: 1 }), maxAge: 10 * 60 * 1000 });
-
-  res.redirect(
-    client.generateAuthUrl({ scope: OAUTH_SCOPES, state, prompt: 'select_account' }),
-  );
+  res.cookie(SESSION_COOKIE, createSessionToken(id, { email, isAdmin }), cookieOptions());
+  res.json({ id, email, isAdmin });
 });
 
-/** GET /api/auth/google/callback — Google sends the participant back here. */
-router.get('/google/callback', async (req, res) => {
-  const { code, state } = req.query;
-  const expectedState = readCookie(req, STATE_COOKIE);
-  res.clearCookie(STATE_COOKIE, { path: '/' });
-
-  if (!code) throw new AppError('Sign-in was cancelled.', 400);
-  if (!state || !expectedState || state !== expectedState) {
-    throw new AppError('Sign-in could not be verified. Please try again.', 400);
-  }
-
-  const client = oauthClient(req);
-  const { tokens } = await client.getToken(String(code));
-
-  // The ID token is signed by Google; verifying it proves who the user is
-  // without a further API call.
-  const ticket = await client.verifyIdToken({
-    idToken: tokens.id_token,
-    audience: config.googleOAuth.clientId,
-  });
-  const profile = ticket.getPayload();
-
-  if (!profile?.sub || !profile.email) {
-    throw new AppError('Google did not return an account. Please try again.', 400);
-  }
-
-  const user = queries.upsertUser(getDb(), {
-    googleUserId: profile.sub,
-    email: profile.email,
-    name: profile.name ?? null,
-    profilePicture: profile.picture ?? null,
-  });
-
-  res.cookie(SESSION_COOKIE, createSessionToken(user.id), cookieOptions());
-  res.redirect(homeUrl());
-});
-
-/** GET /api/auth/me — who is signed in. */
+/** GET /api/auth/me — who is signed in (from the cookie claims, no DB hit). */
 router.get('/me', (req, res) => {
   if (!req.user) {
     res.status(401).json({ error: { message: 'Not signed in' } });
     return;
   }
-
-  res.json({
-    id: req.user.id,
-    email: req.user.email,
-    name: req.user.name,
-    profilePicture: req.user.profile_picture,
-    isAdmin: isAdminEmail(req.user.email),
-  });
+  res.json({ id: req.user.id, email: req.user.email, isAdmin: req.user.isAdmin });
 });
 
-/** POST /api/auth/logout — clear the session. */
+/** POST /api/auth/logout — clear the session cookie. */
 router.post('/logout', (req, res) => {
-  res.clearCookie(SESSION_COOKIE, { path: '/' });
+  res.clearCookie(SESSION_COOKIE, { path: '/', ...(config.cookieDomain ? { domain: config.cookieDomain } : {}) });
   res.json({ ok: true });
 });
 

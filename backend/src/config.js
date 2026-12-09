@@ -1,3 +1,4 @@
+import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import dotenv from 'dotenv';
@@ -20,7 +21,20 @@ export const config = Object.freeze({
   /** Where participants land after signing in. */
   frontendUrl: process.env.FRONTEND_URL || process.env.CORS_ORIGIN || 'http://localhost:5173',
 
-  databaseFile: resolveFromBackend(process.env.DATABASE_URL || './data/photo_finder.db'),
+  // Legacy SQLite store — still the live data layer until the Postgres port is
+  // wired into the routes. Reads SQLITE_DB_FILE so DATABASE_URL can become the
+  // Postgres connection string (convention + matches the Render blueprint).
+  databaseFile: resolveFromBackend(process.env.SQLITE_DB_FILE || './data/photo_finder.db'),
+
+  // Supabase Postgres. The new multi-tenant data layer connects with the
+  // service-role key / pooled connection string; RLS is defence-in-depth.
+  databaseUrl: process.env.DATABASE_URL || '',
+  supabase: {
+    url: process.env.SUPABASE_URL || '',
+    anonKey: process.env.SUPABASE_ANON_KEY || '',
+    serviceRoleKey: process.env.SUPABASE_SERVICE_ROLE_KEY || '',
+  },
+
   tempDir: path.join(backendRoot, 'temp'),
   /** Where the ONNX model files live. Point at a mounted disk in production. */
   modelsDir: resolveFromBackend(process.env.MODELS_DIR || './models'),
@@ -57,6 +71,14 @@ export const config = Object.freeze({
    */
   cookieSameSite: process.env.COOKIE_SAMESITE || 'lax',
 
+  /**
+   * Cookie Domain. Set to ".itadaki17.tech" in production so the auth cookie is
+   * sent to both photos. (frontend) and photos-api. (backend) — they are
+   * different origins but the same site. Left empty in development, where the
+   * cookie stays host-only (localhost).
+   */
+  cookieDomain: process.env.COOKIE_DOMAIN || '',
+
   // Phase 7 — participant Google login. Placeholders for now.
   googleOAuth: {
     clientId: process.env.GOOGLE_CLIENT_ID || '',
@@ -71,6 +93,55 @@ export const config = Object.freeze({
 
   /** Which face model set to load: "large" (most accurate) or "small". */
   faceModel: process.env.FACE_MODEL || 'large',
+
+  /**
+   * CPU threads per ONNX inference. Render's free tier has very little CPU, so
+   * the default is kept deliberately low — lower than the old min(8, cpus-1).
+   * A dedicated indexing box can raise it with FACE_THREADS.
+   */
+  faceThreads:
+    Number(process.env.FACE_THREADS) || Math.min(2, Math.max(1, os.cpus().length - 1)),
+
+  /** Image-decoding limits — the main lever on peak RAM. */
+  image: {
+    /** Longest edge a photo is worked at before detection. */
+    maxWorkingSize: Number(process.env.IMAGE_MAX_WORKING_SIZE) || 1600,
+    /**
+     * Decoded-pixel ceiling, a decompression-bomb guard. An image larger than
+     * this is skipped before sharp materializes it. 60 MP clears any real
+     * camera while stopping a crafted header from exhausting a 512 MB host.
+     */
+    maxPixels: Number(process.env.IMAGE_MAX_PIXELS) || 60_000_000,
+    /**
+     * Largest HEIC the delivery path will convert on the web service. libheif
+     * holds the whole decoded bitmap, so an oversized HEIC is refused rather
+     * than risk the 512 MB backend. Indexing is bounded by maxFileBytes below.
+     */
+    maxHeicBytes: Number(process.env.MAX_HEIC_BYTES) || 24 * 1024 * 1024,
+  },
+
+  /** Indexing memory + safety knobs. */
+  indexing: {
+    /**
+     * Photos processed at a time. One keeps peak RAM to a single image; the
+     * in-process indexer is sequential by design and does not raise this.
+     */
+    concurrency: Number(process.env.INDEXING_CONCURRENCY) || 1,
+    /**
+     * Downloads kept in flight. 1 serializes download and processing so only
+     * one photo is ever resident — the memory-conservative default. Raising it
+     * trades RAM for throughput on a roomy box. Clamped to at least 1.
+     */
+    prefetch: Number(process.env.INDEXING_PREFETCH ?? 1),
+    /**
+     * Above this size a download streams to a temp file instead of buffering,
+     * so the compressed bytes never sit in the JS heap.
+     */
+    streamToTempThresholdBytes:
+      Number(process.env.INDEXING_STREAM_TO_TEMP_BYTES) || 8 * 1024 * 1024,
+    /** Hard per-file ceiling. A larger file is skipped with a clear error. */
+    maxFileBytes: Number(process.env.INDEXING_MAX_FILE_BYTES) || 40 * 1024 * 1024,
+  },
 
   // Cosine similarity between ArcFace embeddings, 0 to 1.
   // Calibrated on real event photos — see npm run calibrate.

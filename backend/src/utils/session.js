@@ -32,17 +32,22 @@ function sign(payload) {
   return createHmac('sha256', secret()).update(payload).digest('base64url');
 }
 
-/** Builds a signed token for a user. */
-export function createSessionToken(userId, { days = SESSION_DAYS } = {}) {
+/**
+ * Builds a signed token for a user. Optional email/isAdmin claims are embedded
+ * so the common request path can authorize from the cookie alone, with no
+ * database round-trip (important on a free-tier host). The claims are inside the
+ * signed payload, so they cannot be tampered with.
+ */
+export function createSessionToken(userId, { days = SESSION_DAYS, email = null, isAdmin = false } = {}) {
   const payload = Buffer.from(
-    JSON.stringify({ userId, expiresAt: Date.now() + days * 24 * 60 * 60 * 1000 }),
+    JSON.stringify({ userId, email, isAdmin, expiresAt: Date.now() + days * 24 * 60 * 60 * 1000 }),
   ).toString('base64url');
 
   return `${payload}.${sign(payload)}`;
 }
 
-/** Returns the user ID from a valid token, or null. Never throws. */
-export function readSessionToken(token) {
+/** Verifies the signature + expiry and returns the decoded claims, or null. */
+function verifyToken(token) {
   if (typeof token !== 'string' || !token.includes('.')) return null;
 
   const [payload, signature] = token.split('.');
@@ -55,12 +60,24 @@ export function readSessionToken(token) {
   if (expected.length !== given.length || !timingSafeEqual(expected, given)) return null;
 
   try {
-    const { userId, expiresAt } = JSON.parse(Buffer.from(payload, 'base64url').toString());
-    if (!userId || !expiresAt || Date.now() > expiresAt) return null;
-    return userId;
+    const claims = JSON.parse(Buffer.from(payload, 'base64url').toString());
+    if (!claims?.userId || !claims.expiresAt || Date.now() > claims.expiresAt) return null;
+    return claims;
   } catch {
     return null;
   }
+}
+
+/** Returns the user ID from a valid token, or null. Never throws. */
+export function readSessionToken(token) {
+  return verifyToken(token)?.userId ?? null;
+}
+
+/** Full claims { userId, email, isAdmin } from a valid token, or null. */
+export function readSession(token) {
+  const claims = verifyToken(token);
+  if (!claims) return null;
+  return { userId: claims.userId, email: claims.email ?? null, isAdmin: Boolean(claims.isAdmin) };
 }
 
 /** Reads one cookie from the request without pulling in a parser dependency. */
@@ -88,5 +105,8 @@ export function cookieOptions({ days = SESSION_DAYS } = {}) {
     secure: sameSite === 'none' || config.nodeEnv === 'production',
     maxAge: days * 24 * 60 * 60 * 1000,
     path: '/',
+    // Only set when configured, so the cookie spans photos. and photos-api.
+    // subdomains in production while staying host-only on localhost.
+    ...(config.cookieDomain ? { domain: config.cookieDomain } : {}),
   };
 }
