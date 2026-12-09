@@ -1,278 +1,140 @@
-# MeriTasveer
+<div align="center">
 
-Find your photos from an event by taking three selfies.
+<img src="frontend/public/brand/heyme-logo.png" alt="HeyMe" height="80" />
 
-Clubs and colleges usually dump event photos into a Google Drive folder and share the link. Nobody
-scrolls through 400 pictures to find the six they are in. MeriTasveer sits in front of that folder:
-a participant signs in, picks the event they attended, takes three selfies with their camera, and
-gets back only the photos containing their face.
+### Oh hey, that's me!
 
-The photos never move. Google Drive stays the source of truth, the folder stays private, and no
-Drive link is ever handed to a participant.
+**Find your event photos fast.** Take three quick selfies and get every photo you're in — group shots included. Your photos stay in the organizer's Google Drive; HeyMe never keeps them.
+
+_A product by **[ITADAKI 17](https://www.itadaki17.tech)**._
+
+</div>
+
+---
+
+Clubs, colleges and communities dump hundreds of event photos into a Google Drive folder and share the link. Nobody scrolls through 800 pictures to find the six they're in. **HeyMe** sits in front of that folder: a participant opens a link, takes three live selfies, and gets back only the photos containing their face.
+
+- **Participants** need no account — just the event link.
+- **Organizers** connect a Drive folder, process the photos, and share a link + QR.
+- **Original photos never leave Drive.** Only temporary face *measurements* are stored, and they expire with the event.
+- Runs on **free tiers only** (₹0/month target), because the heavy face processing happens in the organizer's own browser.
 
 ---
 
 ## How it works
 
 ```
-Google Drive folder                 One subfolder per event
-        │
-        ▼
-Indexing (once per event)           Download each photo, detect faces,
-        │                           store 512-d embeddings in SQLite,
-        ▼                           discard the image
-   SQLite database                  Metadata and embeddings only — never photos
-        │
-        ▼
-Participant search                  Three selfies → three embeddings →
-        │                           compared against that event only
-        ▼
-Matched photos                      Streamed from Drive through the backend
+ORGANIZER                                   PARTICIPANT (no account)
+  │                                            │
+  ├─ Create event                              ├─ Open the shared link  /e/:token
+  ├─ Connect a Google Drive folder             ├─ Accept the privacy notice
+  ├─ Process photos  ──┐                        ├─ Take 3 live selfies (front/left/right)
+  │   (runs in the     │  face vectors          ├─ Search  ──┐
+  │    organizer's     ▼                         │            ▼
+  │    own browser) → Supabase (pgvector) ◀──────┼── compare selfies vs THIS event only
+  ├─ Publish → link + QR                         └─ See & download matching photos
+  └─ Manage / extend / delete                       (private session, ~2h, then gone)
 ```
 
-Two things are worth knowing about the design:
+### Face matching
+Each event photo is run through face **detection (SCRFD)** → **alignment** → **embedding (ArcFace / MobileFaceNet)**, producing a 512-dimension vector per face. A participant's three selfies produce three query vectors, compared by **cosine similarity** against that one event's vectors. Results rank by how many of the three selfies agree — three angles find more of you *and* avoid matching the wrong person. Confidence scores never reach the browser; you just see photos.
 
-**Photos are indexed once, not searched live.** Running face detection over 500 photos on every
-search would be slow and would burn Drive API quota. Instead an organizer indexes an event once,
-and searches then compare embeddings, which takes milliseconds.
-
-**Selfies are never stored.** They exist in memory while the search runs and are dropped afterwards.
-They are not written to disk, not saved to the database, and not uploaded to Drive. Only the
-embeddings of *event* photos are kept, because that is what makes searching possible at all.
+### Browser-based indexing
+The processing-heavy step runs **in the organizer's browser** (via `onnxruntime-web`), not on the server. This is what keeps HeyMe both **fast** (uses the organizer's real CPU) and **free** (the 0.1-CPU free server never does the heavy work). Participant selfies are still embedded server-side. Both sides use the same model, so the vectors are compatible.
 
 ---
 
-## Stack
+## Architecture
 
-| Part | Choice | Why |
+| Layer | Choice | Where |
 |---|---|---|
-| Backend | Node 22, Express 5 | Express 5 forwards async errors natively |
-| Database | SQLite (`better-sqlite3`) | All SQL sits in one file, so Postgres is a contained swap |
-| Face detection | SCRFD (InsightFace) via `onnxruntime-node` | Finds small faces in group shots |
-| Face embeddings | ArcFace r50, 512-d | Best real-world accuracy of the options tested |
-| Images | `sharp`, `heic-convert` | iPhone HEIC has to be converted before anything can read it |
-| Frontend | React 19, Vite, Tailwind v4 | — |
+| Frontend | React 19, Vite, Tailwind v4 | Render static site → `heyme.itadaki17.tech` |
+| Backend | Node, Express 5 | Render web service → `heyme-api.itadaki17.tech` |
+| Database + Auth | Supabase (Postgres, RLS, **pgvector**, Google OAuth, pg_cron) | Supabase free tier |
+| Photo storage | Organizer's **Google Drive** (read-only) | — |
+| Face models | SCRFD + ArcFace / MobileFaceNet (InsightFace), ONNX | organizer's browser (index) + backend (selfie search) |
 
-TensorFlow.js was the obvious first choice and was rejected: `@tensorflow/tfjs-node` has no prebuilt
-binary for Node 22 on Windows and tries to compile libtensorflow from source. ONNX Runtime ships
-working prebuilts everywhere.
-
----
-
-## Running it locally
-
-Requires Node 22+ and a Google account.
-
-```bash
-git clone https://github.com/Vann781/MeriTasveer.git
-cd MeriTasveer
-npm run install:all
-
-cp backend/.env.example backend/.env   # then fill it in, see below
-npm run models:download                # ~190 MB, once
-
-npm run dev:backend                    # http://localhost:5000
-npm run dev:frontend                   # http://localhost:5173
-```
-
-### 1. Give the backend access to your Drive folder
-
-Create a **service account** in the [Google Cloud console](https://console.cloud.google.com):
-
-1. Select or create a project, then **APIs & Services → Library → Google Drive API → Enable**.
-2. **IAM & Admin → Service Accounts → Create**. No roles needed.
-3. Open it, **Keys → Add key → JSON**, and save the file to `backend/credentials/`.
-4. In Google Drive, share the folder that holds your event subfolders with the service account's
-   `...@....iam.gserviceaccount.com` address as **Viewer**.
-
-Then set in `backend/.env`:
-
-```env
-GOOGLE_DRIVE_ROOT_FOLDER_ID=      # from the folder URL
-GOOGLE_SERVICE_ACCOUNT_KEY_FILE=./credentials/your-key.json
-```
-
-Check it works:
-
-```bash
-npm run test:drive
-```
-
-### 2. Let participants sign in
-
-**Credentials → Create credentials → OAuth client ID → Web application**:
-
-- Authorized JavaScript origin: `http://localhost:5173`
-- Authorized redirect URI: `http://localhost:5000/api/auth/google/callback`
-
-```env
-GOOGLE_CLIENT_ID=
-GOOGLE_CLIENT_SECRET=
-SESSION_SECRET=          # node -e "console.log(require('crypto').randomBytes(32).toString('hex'))"
-ADMIN_EMAILS=you@example.com
-```
-
-`ADMIN_EMAILS` is the whole permission model: those addresses get the admin dashboard, everyone else
-is a participant.
-
-### 3. Index an event
-
-From the admin dashboard, or from the command line:
-
-```bash
-npm run index -- --list                 # every event and its status
-npm run index -- "Robotics Workshop"    # index one
-npm run index -- --all                  # everything
-```
-
-Expect roughly 2–5 seconds per photo. It is a one-time cost per event.
-
----
-
-## Tuning the matching
-
-`FACE_MATCH_THRESHOLD` is the cosine similarity above which two faces are treated as the same
-person. The default of `0.40` was measured, not guessed:
-
-```bash
-npm run calibrate -- "Some Event" 40
-```
-
-This compares every face against every face from other photos in an event and prints a histogram.
-Real data is strongly bimodal — different people cluster below 0.30, the same person appears again
-above 0.50 — and the threshold belongs in the empty gap between them.
-
-**Recalibrate if you change models.** Scores from different models are not comparable.
-
-Other useful checks:
-
-```bash
-npm run test:drive     # Drive credentials and folder structure
-npm run test:heic      # HEIC conversion against real photos
-npm run test:face      # detection rate, speed, and two sanity checks
-npm run test:search -- "Some Event" ./my-selfies
-npm test               # the unit test suite
-```
-
----
-
-## Deploying
-
-The login cookie decides the shape of the deployment. It is `SameSite=Lax`, so the browser only
-sends it when the page and the API share an origin. Two arrangements achieve that:
-
-**One service (simplest).** The backend serves the built frontend, so there is only one origin.
-
-**Two services with a proxy.** A static site hosts the frontend and rewrites `/api/*` to the
-backend. The browser still sees one origin. `render.yaml` is set up this way — set
-`SERVE_FRONTEND=false` on the API service.
-
-Putting the frontend on a genuinely different site works only with `COOKIE_SAMESITE=none`, and
-Safari and iOS block third-party cookies outright, so sign-in fails there. Avoid it unless both
-hosts share a parent domain (`app.example.com` and `api.example.com`).
-
-```bash
-npm run install:all && npm run build:frontend && npm run models:download
-NODE_ENV=production node backend/src/server.js
-```
-
-Set the same environment variables as above, plus:
-
-```env
-NODE_ENV=production
-GOOGLE_SERVICE_ACCOUNT_JSON=   # the key file's contents, for hosts with no file upload
-```
-
-Update the OAuth client to use your real domain for both the JavaScript origin and the redirect URI.
-
-**Size the host properly.** Measured peak memory:
-
-| | RSS |
-|---|---|
-| Models loaded | 351 MB |
-| Running a search | 498 MB |
-| Indexing a 12 MP photo | 685 MB |
-
-A 512 MB instance is not enough. **1 GB is the practical minimum**, 2 GB is comfortable. The
-database also needs to live on persistent storage — losing it means re-indexing every event.
-
-`FACE_MODEL=small` loads a set roughly a tenth of the size, but it was measurably worse on real
-event photos: on our test set it ranked two wrong people above the correct match. Use it only if
-you have verified it works on *your* photos.
-
-HTTPS is required in production — browsers will not open a camera on a plain `http://` page.
-
----
-
-## Configuration
-
-| Variable | Default | Purpose |
-|---|---|---|
-| `PORT` | `5000` | |
-| `DATABASE_URL` | `./data/photo_finder.db` | SQLite file |
-| `GOOGLE_DRIVE_ROOT_FOLDER_ID` | — | Folder containing one subfolder per event |
-| `GOOGLE_SERVICE_ACCOUNT_KEY_FILE` | — | Path to the service account JSON |
-| `GOOGLE_SERVICE_ACCOUNT_JSON` | — | The JSON itself; takes precedence over the file |
-| `GOOGLE_CLIENT_ID` / `_SECRET` | — | Participant sign-in |
-| `SESSION_SECRET` | random | Signs the login cookie; set it or logins reset on restart |
-| `ADMIN_EMAILS` | empty | Comma-separated organizers |
-| `FACE_MODEL` | `large` | `large` or `small` |
-| `FACE_MATCH_THRESHOLD` | `0.40` | Cosine similarity for a match |
-| `SEARCH_SESSION_TTL_MINUTES` | `120` | How long results stay reachable |
-| `CORS_ORIGIN` | `http://localhost:5173` | Only used when the frontend is served separately |
-| `SERVE_FRONTEND` | on in production | Set `false` when the frontend is its own service |
-| `FRONTEND_URL` | `CORS_ORIGIN` | Where to land after sign-in, when not serving the frontend |
-| `COOKIE_SAMESITE` | `lax` | `none` only for a genuinely cross-site frontend |
-
----
-
-## Privacy and access
-
-- Participants sign in with Google; the Google account ID is the identity, not the email.
-- A search records which photos it matched. Photos are served only to the account whose search
-  found them, and only until that search expires.
-- Selfies are taken with the camera rather than uploaded, so the site cannot easily be used to look
-  up somebody else. This is a deterrent, not a guarantee — the enforceable controls are the login,
-  a per-user rate limit, and the fact that every search is recorded against an account.
-- Face embeddings are personal data. Think about who is in your photos, tell them this exists, and
-  delete `data/photo_finder.db` if you stop running it.
-
----
-
-## Known limitations
-
-- **WhatsApp-forwarded photos rarely work.** They are compressed so heavily that faces can be under
-  20 pixels wide. No model can recover that. Index the originals where you can.
-- **Videos are ignored.** Only images are indexed.
-- **Indexing is slow** — a few seconds per photo, single-threaded, one event at a time.
-- **Small faces in large group shots** are the usual cause of a missed match.
-
----
-
-## Project layout
+- **Multi-tenant** — organizations, events and members, isolated by Postgres **Row-Level Security** plus server-side authorization.
+- **No Docker, no paid services, no Cloudflare.** Native Node on Render.
+- **Scheduled cleanup** via Supabase `pg_cron` deletes expired search sessions and event face-indexes — independent of the server being awake.
 
 ```
 backend/
   src/
-    routes/      health, auth, events, photos, admin
-    services/    googleDrive, faceRecognition, matching, indexing, indexQueue
-    middleware/  auth, upload, rateLimit, errorHandler
-    db/          schema.sql, queries.js, database.js
-  scripts/       models:download, index, calibrate, test:drive, test:face, test:heic, test:search
-  tests/
+    routes/     auth, participant (public /e/:token), photos, admin (organizer), platform (super-admin)
+    services/   googleDrive, faceRecognition, matching, eventIndexer
+    db/         supabase, heyme (data layer over heyme_ tables)
+    middleware/ auth, upload, rateLimit, securityHeaders, errorHandler
+  scripts/      models:download, index-event (local indexer), test:*
 frontend/
-  src/pages/     Login, Events, Event, Results, Admin, Help
-docs/
-  SPECIFICATION.md   the original product spec this was built from
+  src/
+    pages/      LandingPage, EventLinkPage (/e/:token), ResultsPage, LoginPage, AdminPage (organizer), PlatformPage (super-admin), Help, Privacy
+    lib/        face.js (in-browser pipeline), indexer.js
+    components/ ui.jsx (buttons, icons, doodles), CameraCapture
+supabase/
+  migrations/   0001–0006 (schema, RLS, pgvector, retention, participant links)  +  apply_all.sql
+docs/           system design, database schema, deployment, privacy, threat notes, status
 ```
 
-Each external dependency sits behind one service, so swapping the face model, the storage provider,
-or the database means editing one file rather than hunting through the codebase.
+---
+
+## Running locally
+
+Requires **Node 22+**, a Supabase project, and a Google Drive service account.
+
+```bash
+git clone https://github.com/Vann781/heyme.git
+cd heyme
+npm run install:all
+npm run models:download                 # ONNX face models, once
+
+cp backend/.env.example backend/.env    # fill in Supabase + Google (see docs/DEPLOYMENT.md)
+cp frontend/.env.example frontend/.env  # VITE_SUPABASE_URL + anon key
+
+# Apply the database schema: paste supabase/apply_all.sql into the Supabase SQL editor
+npm run dev:backend                     # http://localhost:5000
+npm run dev:frontend                    # http://localhost:5173
+npm test                                # backend test suite
+```
+
+**Local indexer** (process an event on your own machine instead of the free server):
+
+```bash
+npm run index -- --list                 # list events + ids
+npm run index -- "My Event"             # index locally (much faster than the 0.1-CPU server)
+```
+
+See **[`docs/DEPLOYMENT.md`](docs/DEPLOYMENT.md)** for Supabase, Google OAuth, Drive, Render and DNS setup, and **[`docs/`](docs/)** for the full system design, database schema, and privacy/retention policy.
+
+---
+
+## Privacy
+
+- **Selfies are never stored** — they exist in memory for one search, then are discarded.
+- **Original photos are never copied** — they stay in the organizer's Drive; a matched photo is streamed to the one participant whose search found it, and only until that session expires.
+- **Event face indexes are temporary** biometric records, deleted automatically when the event expires or is deleted.
+- **No participant accounts, no search history, no cross-event tracking.**
+- The **super-admin** has operational controls (suspend an org, emergency switches, aggregate stats) but **never** sees participant photos or raw face data.
+
+Original photographs remain in the organizer's Google Drive. Images are temporarily processed for authorized photo discovery and delivery. See [`docs/PRIVACY_AND_RETENTION.md`](docs/PRIVACY_AND_RETENTION.md).
+
+---
+
+## Status & known limits
+
+- Face-recognition **model weights are non-commercial/research-licensed** — fine for a controlled pilot; a permissive model (or written rights) is needed before a fully public biometric launch.
+- **Identity assurance is lightweight** (live-capture + consent + rate limits), not anti-spoof liveness. Automated biometric search is kept to controlled use.
+- The **browser-indexing → search loop** is built and needs live confirmation on real people-photos.
+- **WhatsApp-compressed photos** and very small faces in large group shots may not match.
 
 ---
 
 ## Licence
 
-MIT — see [LICENSE](LICENSE). Fork it, run it for your own club, change whatever you like.
+MIT — see [LICENSE](LICENSE). Model weights are licensed separately by their authors.
 
-Built by **Vayu Nandan Mishra** · [cs23vayu@rbmi.in](mailto:cs23vayu@rbmi.in)
+<div align="center">
+
+A product by **[ITADAKI 17](https://www.itadaki17.tech)** · Questions or removal requests → [itadaki17.tech](https://www.itadaki17.tech)
+
+</div>
