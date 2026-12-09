@@ -51,11 +51,68 @@ export function Notice({ tone = 'info', children }) {
 }
 
 /* ------------------------------------------------------------------ brand */
-export function Logo({ className = 'h-8', to = '/' }) {
+export function Logo({ className = 'h-11', to = '/' }) {
   return (
     <Link to={to} className="inline-flex items-center">
       <img src={brand.logo} alt={brand.nameSpaced} className={`${className} w-auto`} />
     </Link>
+  );
+}
+
+/* ------------------------------------------------------------- line icons */
+const ICONS = {
+  camera: 'M4 8.5A2 2 0 0 1 6 6.5h1.2l1-1.6a1 1 0 0 1 .85-.5h5.9a1 1 0 0 1 .85.5l1 1.6H18a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2zM12 10a3.3 3.3 0 1 0 0 6.6A3.3 3.3 0 0 0 12 10z',
+  lock: 'M7 11V8a5 5 0 0 1 10 0v3M6 11h12a1 1 0 0 1 1 1v7a1 1 0 0 1-1 1H6a1 1 0 0 1-1-1v-7a1 1 0 0 1 1-1z',
+  bolt: 'M13 3 5 13h5l-1 8 8-10h-5z',
+  heart: 'M12 20s-7-4.5-9.3-9A4.6 4.6 0 0 1 12 6a4.6 4.6 0 0 1 9.3 5C19 15.5 12 20 12 20z',
+  download: 'M12 4v10m0 0 4-4m-4 4-4-4M5 19h14',
+  clock: 'M12 7v5l3 2M21 12a9 9 0 1 1-18 0 9 9 0 0 1 18 0z',
+  link: 'M9 15 15 9M10 7l1-1a4 4 0 0 1 6 6l-1 1M14 17l-1 1a4 4 0 0 1-6-6l1-1',
+  search: 'M11 19a8 8 0 1 1 0-16 8 8 0 0 1 0 16zM21 21l-4.3-4.3',
+  plus: 'M12 5v14M5 12h14',
+  image: 'M4 6a2 2 0 0 1 2-2h12a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2zM4 16l4-4 4 4M14 14l2-2 4 4M15 9h.01',
+  check: 'M5 13l4 4 10-11',
+  calendar: 'M7 3v3M17 3v3M4 8h16M5 6h14a1 1 0 0 1 1 1v12a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1z',
+  arrow: 'M5 12h14M13 6l6 6-6 6',
+  ticket: 'M4 9a2 2 0 0 1 2-2h12a2 2 0 0 1 2 2 2 2 0 0 0 0 4 2 2 0 0 1-2 2H6a2 2 0 0 1-2-2 2 2 0 0 0 0-4zM12 7v2m0 2v2m0 2v2',
+};
+export function Icon({ name, className = 'h-5 w-5', filled = false }) {
+  return (
+    <svg className={className} viewBox="0 0 24 24" fill={filled ? 'currentColor' : 'none'}
+      stroke={filled ? 'none' : 'currentColor'} strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      <path d={ICONS[name]} />
+    </svg>
+  );
+}
+
+/* -------------------------------------------------- real-photo frame slot */
+export function PhotoFrame({ src, alt = '', className = '', frame = true }) {
+  const inner = src ? (
+    <img src={src} alt={alt} className="h-full w-full rounded-[inherit] object-cover" loading="lazy" />
+  ) : (
+    <div className="grid h-full w-full place-items-center rounded-[inherit] bg-grape-soft text-grape">
+      <Icon name="image" className="h-8 w-8 opacity-60" />
+    </div>
+  );
+  return frame ? <div className={`polaroid ${className}`}><div className="overflow-hidden rounded bg-grape-soft">{inner}</div></div>
+    : <div className={`overflow-hidden ${className}`}>{inner}</div>;
+}
+
+/* ------------------------------------------------------------------ footer */
+export function Footer() {
+  return (
+    <footer className="relative z-10 border-t border-line">
+      <div className="mx-auto flex max-w-6xl flex-col items-center justify-between gap-4 px-5 py-7 sm:flex-row sm:px-8">
+        <a href={brand.website} target="_blank" rel="noreferrer" className="flex items-center gap-2 text-sm text-muted hover:text-ink">
+          <span>A product by</span>
+          <img src={brand.parentLogo} alt={brand.parent} className="h-5 w-auto" />
+        </a>
+        <div className="flex items-center gap-5 text-sm font-semibold text-muted">
+          <span className="hidden sm:inline">Oh hey, that&apos;s me!</span>
+          <a href="/help" className="hover:text-ink">Help &amp; contact</a>
+        </div>
+      </div>
+    </footer>
   );
 }
 

@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { QRCodeSVG } from 'qrcode.react';
 import { api } from '../services/api.js';
 import { useAuth } from '../hooks/useAuth.jsx';
-import { Button, Badge, Notice, Spinner, Logo, Blob, Spark } from '../components/ui.jsx';
+import { Button, Badge, Notice, Spinner, Logo, Icon, Footer, Blob, Spark } from '../components/ui.jsx';
 
 const STATUS = {
   draft: 'Draft',
@@ -92,7 +92,7 @@ export function AdminPage() {
       <Blob className="-right-24 -top-10 h-80 w-80" color="var(--color-grape-soft)" />
 
       <header className="relative z-10 mx-auto flex max-w-6xl items-center justify-between px-5 py-5 sm:px-8">
-        <Logo className="h-8" />
+        <Logo className="h-10" />
         <div className="flex items-center gap-4 text-sm font-semibold text-ink-soft">
           <a href="/" className="hover:text-ink">Participant view</a>
           <button onClick={signOut} className="hover:text-ink">Sign out</button>
@@ -100,21 +100,21 @@ export function AdminPage() {
       </header>
 
       <main className="relative z-10 mx-auto max-w-6xl px-5 pb-24 sm:px-8">
-        <h1 className="title text-[clamp(2rem,5vw,3rem)] text-ink">Organizer Dashboard 👋</h1>
+        <h1 className="title text-[clamp(2rem,5vw,3rem)] text-ink">Organizer Dashboard</h1>
         <p className="mt-1 text-[15px] text-ink-soft">Create events, share the link, and let everyone find their photos instantly.</p>
 
         {/* Stat cards */}
         <div className="mt-7 grid gap-4 sm:grid-cols-3">
           <form onSubmit={createEvent} className="card p-5 sm:col-span-1">
-            <div className="title-sm text-lg text-ink">➕ Create event</div>
+            <div className="title-sm flex items-center gap-2 text-lg text-ink"><Icon name="plus" className="h-5 w-5 text-accent" /> Create event</div>
             <input value={title} onChange={(e) => setTitle(e.target.value)} placeholder="Event name"
               className="mt-3 w-full rounded-full border-[1.5px] border-line-strong bg-page px-4 py-2.5 text-sm outline-none focus:border-accent" />
             <Button type="submit" disabled={creating || !title.trim()} className="mt-3 w-full px-4 py-2.5 text-sm">
               {creating ? 'Adding…' : 'Create'}
             </Button>
           </form>
-          <Stat emoji="🎟️" label="Live events" value={livePhotos} sub={`${events.length} total`} />
-          <Stat emoji="🖼️" label="Total photos" value={totalPhotos.toLocaleString()} sub="across all events" />
+          <Stat icon="ticket" label="Live events" value={livePhotos} sub={`${events.length} total`} />
+          <Stat icon="image" label="Total photos" value={totalPhotos.toLocaleString()} sub="across all events" />
         </div>
 
         {saEmail && (
@@ -127,7 +127,7 @@ export function AdminPage() {
         {loading && <p className="mt-6 flex items-center gap-2.5 text-muted"><Spinner /> Loading</p>}
 
         {/* Events */}
-        <h2 className="title-sm mt-10 text-xl text-ink">📅 Your events</h2>
+        <h2 className="title-sm mt-10 flex items-center gap-2 text-xl text-ink"><Icon name="calendar" className="h-5 w-5" /> Your events</h2>
         {!loading && events.length === 0 && <p className="mt-4 text-[15px] text-ink-soft">No events yet — create your first one above.</p>}
 
         <ul className="mt-4 space-y-3">
@@ -137,7 +137,7 @@ export function AdminPage() {
             return (
               <li key={event.id} className="card overflow-hidden">
                 <div className="flex flex-wrap items-center gap-4 p-4">
-                  <div className="grid h-12 w-12 place-items-center rounded-xl bg-gradient-to-br from-[#6ea8ff] to-[#8b7ff0] text-xl">🎉</div>
+                  <div className="grid h-12 w-12 place-items-center rounded-xl bg-grape-soft text-grape"><Icon name="calendar" className="h-6 w-6" /></div>
                   <div className="min-w-0 flex-1">
                     <div className="flex items-center gap-2">
                       <p className="truncate text-[15px] font-bold text-ink">{event.name}</p>
@@ -156,8 +156,8 @@ export function AdminPage() {
                       <Button variant="ghost" className="px-4 py-2 text-sm" disabled={busyWith !== null} onClick={() => run(() => api.indexEvent(event.id))}>Process photos</Button>
                     )}
                     {event.status === 'indexing' && <Spinner />}
-                    {event.status === 'ready' && <Button className="px-4 py-2 text-sm" onClick={() => run(() => api.publishEvent(event.id))}>Publish ✨</Button>}
-                    {event.status === 'published' && <Button variant="ghost" className="px-4 py-2 text-sm" onClick={() => setOpen(isOpen ? null : event.id)}>🔗 Share</Button>}
+                    {event.status === 'ready' && <Button className="px-4 py-2 text-sm" onClick={() => run(() => api.publishEvent(event.id))}>Publish</Button>}
+                    {event.status === 'published' && <Button variant="ghost" className="flex items-center gap-1.5 px-4 py-2 text-sm" onClick={() => setOpen(isOpen ? null : event.id)}><Icon name="link" className="h-4 w-4" /> Share</Button>}
                   </div>
                 </div>
 
@@ -171,7 +171,7 @@ export function AdminPage() {
                     </div>
                     {p && (
                       <div className="mt-3 text-sm text-ink-soft">
-                        <p>📁 {p.instructions}</p>
+                        <p>{p.instructions}</p>
                         <Button variant="ghost" className="mt-2 px-4 py-2 text-sm" onClick={() => run(async () => { await api.verifyDrive(event.id); setOpen(null); })}>I've added it — verify</Button>
                       </div>
                     )}
@@ -191,7 +191,9 @@ export function AdminPage() {
                         <span className="min-w-0 flex-1 truncate text-sm text-ink-soft">{event.shareUrl}</span>
                       </div>
                       <div className="mt-3 flex gap-2">
-                        <Button className="px-5 py-2 text-sm" onClick={() => copy(event.shareUrl, event.id)}>{copied === event.id ? 'Copied! ✓' : '📋 Copy link'}</Button>
+                        <Button className="flex items-center gap-1.5 px-5 py-2 text-sm" onClick={() => copy(event.shareUrl, event.id)}>
+                          <Icon name={copied === event.id ? 'check' : 'link'} className="h-4 w-4" /> {copied === event.id ? 'Copied!' : 'Copy link'}
+                        </Button>
                         <Button as="a" variant="ghost" href={event.shareUrl} target="_blank" rel="noreferrer" className="px-5 py-2 text-sm">Preview →</Button>
                       </div>
                     </div>
@@ -207,16 +209,17 @@ export function AdminPage() {
           face data (which expires with the event), and never copies your albums.
         </p>
       </main>
+      <Footer />
     </div>
   );
 }
 
-function Stat({ emoji, label, value, sub }) {
+function Stat({ icon, label, value, sub }) {
   return (
     <div className="card relative p-5">
       <Spark className="absolute right-4 top-4 h-4 w-4 opacity-60" />
-      <div className="text-2xl">{emoji}</div>
-      <div className="title mt-2 text-3xl text-ink">{value}</div>
+      <div className="grid h-10 w-10 place-items-center rounded-xl bg-accent-soft text-accent"><Icon name={icon} /></div>
+      <div className="title mt-3 text-3xl text-ink">{value}</div>
       <div className="text-sm font-semibold text-ink-soft">{label}</div>
       <div className="text-xs text-muted">{sub}</div>
     </div>

@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
 import { api } from '../services/api.js';
 import { CameraCapture } from '../components/CameraCapture.jsx';
-import { Button, Notice, Spinner, Logo, Squiggle, Spark, Sparkle, Blob } from '../components/ui.jsx';
+import { Button, Notice, Spinner, Logo, Icon, Squiggle, Spark, Blob } from '../components/ui.jsx';
 
 const POSES = [
   { key: 'left', label: 'Left', hint: 'Turn your face a little to your left.' },
@@ -88,26 +88,28 @@ export function EventLinkPage() {
       <Blob className="-right-24 bottom-0 h-96 w-96" color="#f1e9ff" />
 
       <header className="relative z-10 mx-auto flex max-w-4xl items-center justify-between px-5 py-5 sm:px-8">
-        <Logo className="h-8" />
+        <Logo className="h-10" />
         <a href="/" className="text-sm font-semibold text-ink-soft hover:text-ink">← Find another event</a>
       </header>
 
       <main className="relative z-10 mx-auto max-w-4xl px-5 pb-24 sm:px-8">
         {/* Event header */}
         <div className="card flex flex-wrap items-center gap-4 p-5">
-          <div className="grid h-14 w-14 place-items-center rounded-2xl bg-gradient-to-br from-[#6ea8ff] to-[#8b7ff0] text-2xl">🎉</div>
+          <div className="grid h-14 w-14 place-items-center rounded-2xl bg-grape-soft text-grape">
+            <Icon name="camera" className="h-7 w-7" />
+          </div>
           <div className="min-w-0 flex-1">
             <h1 className="title-sm text-2xl text-ink">{event?.name ?? 'Loading…'}</h1>
-            <p className="mt-0.5 text-sm text-muted">
-              {fmtDate(event?.eventDate) && <>📅 {fmtDate(event?.eventDate)} · </>}
+            <p className="mt-0.5 flex flex-wrap items-center gap-1.5 text-sm text-muted">
+              {fmtDate(event?.eventDate) && <><Icon name="calendar" className="h-4 w-4" /> {fmtDate(event?.eventDate)} · </>}
               {event ? `${event.photoCount} photos` : ''}
               {event?.availableUntil && <> · available until {fmtDate(event.availableUntil)}</>}
             </p>
           </div>
         </div>
 
-        <div className="mt-6 rounded-2xl bg-accent-soft px-4 py-3 text-sm font-medium text-accent">
-          🔒 Your photos are private and only used to find your event photos.
+        <div className="mt-6 flex items-center gap-2 rounded-2xl bg-accent-soft px-4 py-3 text-sm font-medium text-accent">
+          <Icon name="lock" className="h-4 w-4 shrink-0" /> Your photos are private and only used to find your event photos.
         </div>
 
         <div className="relative mt-10 text-center">
@@ -146,7 +148,7 @@ export function EventLinkPage() {
 
         <div className="mt-8 flex flex-col items-center gap-3">
           <Button type="button" disabled={!ready} onClick={findPhotos} className="relative w-full px-8 py-4 text-lg sm:w-auto">
-            🔍 Find my photos →
+            <Icon name="search" className="h-5 w-5" /> Find my photos <Icon name="arrow" className="h-4 w-4" />
           </Button>
           {!ready && <p className="text-sm text-muted">{taken} of 3 photos taken{!consent && taken === 3 ? ' · accept the notice above' : ''}</p>}
           <Squiggle className="h-4 w-28 opacity-80" />
@@ -182,10 +184,12 @@ function PoseCard({ pose, file, onCapture }) {
             </svg>
           </div>
         )}
-        {file && <span className="absolute right-2 top-2 grid h-7 w-7 place-items-center rounded-full bg-accent text-white">✓</span>}
+        {file && <span className="absolute right-2 top-2 grid h-7 w-7 place-items-center rounded-full bg-accent text-white"><Icon name="check" className="h-4 w-4" /></span>}
       </div>
       <p className="title-sm mt-3 text-lg text-ink">{pose.label}</p>
-      <p className="mt-0.5 text-xs font-semibold text-accent">{file ? 'Retake' : '📷 Upload or Capture'}</p>
+      <p className="mt-0.5 flex items-center justify-center gap-1 text-xs font-semibold text-accent">
+        {!file && <Icon name="camera" className="h-3.5 w-3.5" />}{file ? 'Retake' : 'Capture'}
+      </p>
     </button>
   );
 }
@@ -217,7 +221,7 @@ function SearchingScreen({ eventName, uploaded }) {
           </li>
         ))}
       </ul>
-      <p className="mt-6 text-sm text-muted">This usually takes a few seconds ✨</p>
+      <p className="mt-6 text-sm text-muted">This usually takes a few seconds.</p>
     </Centered>
   );
 }

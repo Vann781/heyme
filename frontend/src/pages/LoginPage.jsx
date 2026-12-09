@@ -1,7 +1,6 @@
 import { useState } from 'react';
-import { brand } from '../brand.js';
 import { useAuth } from '../hooks/useAuth.jsx';
-import { Button, Logo, Squiggle, Spark, Sparkle, Blob } from '../components/ui.jsx';
+import { Button, Logo, Icon, Footer, Squiggle, Spark, Blob } from '../components/ui.jsx';
 
 export function LoginPage() {
   const { signInWithGoogle } = useAuth();
@@ -22,12 +21,12 @@ export function LoginPage() {
       <Blob className="-right-24 bottom-0 h-96 w-96" color="#f1e9ff" />
 
       <header className="relative z-10 mx-auto flex max-w-5xl items-center justify-between px-5 py-5 sm:px-8">
-        <Logo className="h-9" />
+        <Logo className="h-11" />
         <a href="/" className="text-sm font-semibold text-ink-soft hover:text-ink">← Home</a>
       </header>
 
       <main className="relative z-10 mx-auto flex max-w-5xl flex-col items-center px-5 pb-24 pt-10 text-center sm:px-8">
-        <span className="pill px-4 py-2 text-sm">👋 For organizers</span>
+        <span className="pill px-4 py-2 text-sm">For organizers</span>
         <h1 className="title mt-6 text-[clamp(2.4rem,6vw,4rem)] text-ink">
           Create an event.<br />
           Share the <span className="relative inline-block"><span className="marker text-accent">link</span>
@@ -48,20 +47,19 @@ export function LoginPage() {
 
         <div className="mt-12 grid max-w-3xl gap-4 sm:grid-cols-3">
           {[
-            ['⚡', 'Set up in seconds', 'Name it, connect Drive, publish.'],
-            ['🔗', 'One link to share', 'Plus a QR code for posters & stories.'],
-            ['🔒', 'Private by design', 'Photos stay in your Drive. Faces expire.'],
-          ].map(([e, h, p]) => (
+            ['bolt', 'Set up in seconds', 'Name it, connect Drive, publish.'],
+            ['link', 'One link to share', 'Plus a QR code for posters & stories.'],
+            ['lock', 'Private by design', 'Photos stay in your Drive. Faces expire.'],
+          ].map(([icon, h, p]) => (
             <div key={h} className="card p-5 text-left">
-              <div className="text-2xl">{e}</div>
-              <h3 className="title-sm mt-2 text-lg text-ink">{h}</h3>
+              <div className="grid h-10 w-10 place-items-center rounded-xl bg-accent-soft text-accent"><Icon name={icon} /></div>
+              <h3 className="title-sm mt-3 text-lg text-ink">{h}</h3>
               <p className="mt-1 text-sm text-ink-soft">{p}</p>
             </div>
           ))}
         </div>
-
-        <p className="mt-10 text-sm text-muted">{brand.attribution}</p>
       </main>
+      <Footer />
     </div>
   );
 }

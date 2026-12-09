@@ -20,8 +20,8 @@ export const brand = {
 
   /** Logo lockup (icon + wordmark). Lives in /public/brand. */
   logo: '/brand/heyme-logo.png',
-  /** Parent-company logo — supply the asset, then set the path here. */
-  parentLogo: import.meta.env.VITE_PARENT_LOGO ?? null,
+  /** Parent-company logo (ITADAKI 17 wordmark). */
+  parentLogo: import.meta.env.VITE_PARENT_LOGO ?? '/brand/itadaki-logo.png',
 
   tagline: import.meta.env.VITE_TAGLINE ?? 'You were there. Find your moments.',
 };

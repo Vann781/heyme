@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { useParams } from 'react-router-dom';
 import { api } from '../services/api.js';
-import { Button, Spinner, Logo, Squiggle, Spark, Blob } from '../components/ui.jsx';
+import { Button, Spinner, Logo, Icon, Footer, Squiggle, Spark, Blob } from '../components/ui.jsx';
 
 function useCountdown(expiresAt) {
   const [left, setLeft] = useState('');
@@ -63,8 +63,10 @@ export function ResultsPage() {
   if (photos.length === 0) {
     return (
       <Shell>
-        <div className="text-6xl">🫥</div>
-        <h1 className="title mt-4 text-3xl text-ink">No photos found… yet</h1>
+        <div className="grid h-20 w-20 place-items-center rounded-full bg-grape-soft text-grape">
+          <Icon name="search" className="h-9 w-9" />
+        </div>
+        <h1 className="title mt-5 text-3xl text-ink">No photos found… yet</h1>
         <p className="mt-3 max-w-md text-[15px] leading-relaxed text-ink-soft">
           We compared your selfies against every face in {event.name} and didn't find a match. You may
           not be in these photos, or your face was too small or blurry to read. Try again somewhere brighter!
@@ -80,7 +82,7 @@ export function ResultsPage() {
       <Blob className="-left-24 top-10 h-80 w-80" color="var(--color-grape-soft)" />
 
       <header className="relative z-10 mx-auto flex max-w-6xl items-center justify-between px-5 py-5 sm:px-8">
-        <Logo className="h-8" />
+        <Logo className="h-10" />
         <a href="/" className="text-sm font-semibold text-ink-soft hover:text-ink">← Find another event</a>
       </header>
 
@@ -96,9 +98,9 @@ export function ResultsPage() {
           </div>
           <div className="flex items-center gap-3">
             {left && left !== 'expired' && (
-              <span className="pill px-4 py-2 text-sm text-ink-soft">⏳ Expires in {left}</span>
+              <span className="pill flex items-center gap-1.5 px-4 py-2 text-sm text-ink-soft"><Icon name="clock" className="h-4 w-4" /> Expires in {left}</span>
             )}
-            <Button type="button" onClick={downloadAll}>⬇ Download all ({photos.length})</Button>
+            <Button type="button" onClick={downloadAll}><Icon name="download" className="h-4 w-4" /> Download all ({photos.length})</Button>
           </div>
         </div>
 
@@ -108,23 +110,25 @@ export function ResultsPage() {
               <button type="button" onClick={() => setViewing(photo)} className="block aspect-square w-full overflow-hidden rounded bg-grape-soft">
                 <img src={api.photoUrl(searchId, photo.id)} alt="" loading="lazy" className="h-full w-full object-cover" />
               </button>
-              <a href={api.downloadUrl(searchId, photo.id)} className="mt-2 block text-center text-xs font-semibold text-accent opacity-0 transition-opacity group-hover:opacity-100 max-sm:opacity-100">
-                ⬇ Download
+              <a href={api.downloadUrl(searchId, photo.id)} className="mt-2 flex items-center justify-center gap-1 text-xs font-semibold text-accent opacity-0 transition-opacity group-hover:opacity-100 max-sm:opacity-100">
+                <Icon name="download" className="h-3.5 w-3.5" /> Download
               </a>
             </li>
           ))}
         </ul>
 
         <p className="mt-10 flex items-center justify-center gap-2 text-sm text-muted">
-          🔒 Your photos are private and only visible to you. They're deleted when this session expires.
+          <Icon name="lock" className="h-4 w-4" /> Your photos are private and only visible to you. They're deleted when this session expires.
         </p>
       </main>
+
+      <Footer />
 
       {viewing && (
         <div className="fixed inset-0 z-30 flex flex-col items-center justify-center bg-ink/90 p-4" onClick={() => setViewing(null)} role="presentation">
           <img src={api.photoUrl(searchId, viewing.id)} alt="" className="max-h-[80vh] w-auto max-w-full rounded-xl object-contain" />
           <div className="mt-5 flex items-center gap-4">
-            <Button as="a" href={api.downloadUrl(searchId, viewing.id)} onClick={(e) => e.stopPropagation()}>⬇ Download</Button>
+            <Button as="a" href={api.downloadUrl(searchId, viewing.id)} onClick={(e) => e.stopPropagation()}><Icon name="download" className="h-4 w-4" /> Download</Button>
             <button type="button" className="text-sm font-semibold text-white/70 hover:text-white">Close</button>
           </div>
         </div>
