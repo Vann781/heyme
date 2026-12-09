@@ -158,9 +158,12 @@ router.get('/drive/service-account', async (req, res) => {
 
 /**
  * POST /api/admin/events/:eventId/drive — connect a Drive folder.
- * Confirms the service account can read it, then verifies the organizer controls
- * it: either an owner email matches the signed-in organizer (frictionless), or a
- * proof-of-control marker must be added (returned for the UI to instruct).
+ *
+ * Frictionless by default: paste a link and it connects as soon as HeyMe can
+ * read the folder (a public "anyone with the link" folder, or one already shared
+ * with the service account). We only ask the organizer to share it when we
+ * genuinely cannot see it. Proof-of-control is optional and off by default; a
+ * platform admin can turn it on with the `require_folder_control` setting.
  */
 router.post('/events/:eventId/drive', async (req, res) => {
   const event = await organizerEvent(req);
@@ -168,22 +171,29 @@ router.post('/events/:eventId/drive', async (req, res) => {
   if (!folderId) throw new AppError('Paste the Google Drive folder link.', 400);
 
   const drive = getGoogleDriveService();
-  const info = await drive.getFolderInfo(folderId); // throws 403 if not shared
+  let info;
+  try {
+    info = await drive.getFolderInfo(folderId); // throws 403 if we can't see it
+  } catch (err) {
+    if (err?.status === 403) {
+      res.json({ connected: false, needsAccess: true, serviceAccountEmail: await drive.getServiceAccountEmail() });
+      return;
+    }
+    throw err;
+  }
 
+  const requireControl = (await repo.getPlatformSetting('require_folder_control', false)) === true;
   const ownsIt = Boolean(req.user.email) && info.owners.includes(req.user.email.toLowerCase());
-  await repo.upsertDriveSource(event.id, {
-    folderId,
-    folderUrl: req.body.folderUrl,
-    controlVerified: ownsIt,
-  });
+  const verified = !requireControl || ownsIt;
 
-  if (ownsIt) {
-    await repo.setEventStatus(event.id, 'source_connected');
+  await repo.upsertDriveSource(event.id, { folderId, folderUrl: req.body.folderUrl, controlVerified: verified });
+  await repo.setEventStatus(event.id, 'source_connected');
+
+  if (verified) {
     res.json({ verified: true, folder: { name: info.name } });
     return;
   }
-
-  // Can't confirm ownership (e.g. a shared drive) — require a control marker.
+  // Only reached when require_folder_control is on and the caller isn't the owner.
   res.json({
     verified: false,
     folder: { name: info.name },

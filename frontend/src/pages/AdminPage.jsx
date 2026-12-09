@@ -71,9 +71,10 @@ export function AdminPage() {
   }
 
   async function connect(eventId) {
+    setError(null);
     try {
       const res = await api.connectDrive(eventId, folderUrl);
-      if (res.verified) { setFolderUrl(''); await refresh(); }
+      if (res.verified) { setFolderUrl(''); setOpen(null); setPending((m) => ({ ...m, [eventId]: null })); await refresh(); }
       else setPending((m) => ({ ...m, [eventId]: res }));
     } catch (e) { setError(e.message); }
   }
@@ -124,12 +125,10 @@ export function AdminPage() {
           <Stat icon="image" label="Total photos" value={totalPhotos.toLocaleString()} sub="across all events" />
         </div>
 
-        {saEmail && (
-          <p className="mt-5 text-sm text-muted">
-            Share each event's Drive folder (as <span className="text-ink">Viewer</span>) with{' '}
-            <span className="select-all font-semibold text-ink">{saEmail}</span>
-          </p>
-        )}
+        <p className="mt-5 text-sm text-muted">
+          Tip: set your event's Drive folder to <span className="text-ink">Anyone with the link → Viewer</span>, then just paste the link.
+          {saEmail && <> Private folder? Share it with <span className="select-all font-semibold text-ink">{saEmail}</span> instead.</>}
+        </p>
         {error && <div className="mt-5"><Notice tone="warning">{error}</Notice></div>}
         {loading && <p className="mt-6 flex items-center gap-2.5 text-muted"><Spinner /> Loading</p>}
 
@@ -174,12 +173,21 @@ export function AdminPage() {
                 {/* Connect Drive panel */}
                 {isOpen && !event.drive?.connected && (
                   <div className="border-t border-line bg-page/60 p-4">
+                    <p className="mb-2 text-sm text-muted">
+                      Paste your Google Drive folder link. Make sure it's set to <span className="font-semibold text-ink">Anyone with the link → Viewer</span> (or share it with the HeyMe account).
+                    </p>
                     <div className="flex flex-col gap-2 sm:flex-row">
-                      <input value={folderUrl} onChange={(e) => setFolderUrl(e.target.value)} placeholder="Paste the Google Drive folder link"
+                      <input value={folderUrl} onChange={(e) => setFolderUrl(e.target.value)} placeholder="https://drive.google.com/drive/folders/…"
                         className="min-w-0 flex-1 rounded-full border-[1.5px] border-line-strong bg-surface px-4 py-2.5 text-sm outline-none focus:border-accent" />
                       <Button className="px-5 py-2.5 text-sm" onClick={() => connect(event.id)}>Connect</Button>
                     </div>
-                    {p && (
+                    {p?.needsAccess && (
+                      <p className="mt-3 text-sm text-[#b23a30]">
+                        HeyMe can't open that folder yet. In Drive, set it to <span className="font-semibold">Anyone with the link (Viewer)</span>
+                        {p.serviceAccountEmail && <> — or share it with <span className="select-all font-semibold">{p.serviceAccountEmail}</span></>} — then Connect again.
+                      </p>
+                    )}
+                    {p?.marker && (
                       <div className="mt-3 text-sm text-ink-soft">
                         <p>{p.instructions}</p>
                         <Button variant="ghost" className="mt-2 px-4 py-2 text-sm" onClick={() => run(async () => { await api.verifyDrive(event.id); setOpen(null); })}>I've added it — verify</Button>
