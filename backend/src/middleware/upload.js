@@ -7,10 +7,7 @@ import { AppError } from './errorHandler.js';
  * request finishes the buffers are garbage collected.
  */
 
-// The participant flow sends a single live selfie. (Historically three; the
-// pipeline stays generic — add more field names here and everything downstream,
-// validation and matching, handles the larger set.)
-export const SELFIE_FIELDS = ['selfie1'];
+export const SELFIE_FIELDS = ['selfie1', 'selfie2', 'selfie3'];
 
 /** Generous enough for a modern phone photo, small enough to bound memory. */
 const MAX_FILE_BYTES = 15 * 1024 * 1024;

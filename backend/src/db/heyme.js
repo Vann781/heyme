@@ -532,17 +532,12 @@ export async function loadEventEmbeddings(eventId) {
 export async function matchEventFaces(eventId, selfieEmbeddings, threshold) {
   const db = getSupabase();
   const e = selfieEmbeddings;
-  // The RPC takes three selfie slots. The flow may send fewer (the single-selfie
-  // flow sends one); pad by repeating the last embedding so a 1- or 2-selfie
-  // search still works without a schema change. With one selfie every slot is
-  // identical, so "agreement" is uniform and ranking falls through to similarity.
-  const slot = (i) => encodeVector(e[Math.min(i, e.length - 1)]);
   const rows = unwrap(
     await db.rpc('heyme_match_event_faces', {
       p_event_id: eventId,
-      p_selfie1: slot(0),
-      p_selfie2: slot(1),
-      p_selfie3: slot(2),
+      p_selfie1: encodeVector(e[0]),
+      p_selfie2: encodeVector(e[1]),
+      p_selfie3: encodeVector(e[2]),
       p_threshold: threshold,
     }),
     'matchEventFaces',

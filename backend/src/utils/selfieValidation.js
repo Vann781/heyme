@@ -14,8 +14,7 @@ import { SELFIE_FIELDS } from '../middleware/upload.js';
 export async function validateAndEmbedSelfies(files, faceService) {
   const missing = SELFIE_FIELDS.filter((field) => !files?.[field]?.[0]);
   if (missing.length > 0) {
-    const noun = SELFIE_FIELDS.length === 1 ? 'your selfie' : `all ${SELFIE_FIELDS.length} selfies`;
-    throw new AppError(`Please upload ${noun}.`, 400);
+    throw new AppError('Please upload all three selfies.', 400);
   }
 
   await faceService.load();
