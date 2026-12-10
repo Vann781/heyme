@@ -26,7 +26,12 @@ export function createApp(services = {}) {
   if (config.nodeEnv === 'production') app.set('trust proxy', 1);
   app.use(cors({ origin: config.corsOrigin, credentials: true }));
   app.use(securityHeaders);
-  app.use(express.json());
+  // Browser-side indexing submits batches of 512-d face embeddings as JSON,
+  // which runs well past body-parser's 100 KB default (a batch of photos with
+  // many faces is a few hundred KB). Raise the ceiling enough for those batches
+  // while still bounding memory on the 512 MB host. Selfie/preview uploads use
+  // multipart and are capped separately by multer.
+  app.use(express.json({ limit: '5mb' }));
 
   if (services.drive) app.locals.driveService = services.drive;
 
