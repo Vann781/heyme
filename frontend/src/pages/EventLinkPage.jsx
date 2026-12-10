@@ -5,12 +5,6 @@ import { now } from '../lib/perf.js';
 import { CameraCapture } from '../components/CameraCapture.jsx';
 import { Button, Notice, Spinner, Logo, Icon, Squiggle, Spark, Blob } from '../components/ui.jsx';
 
-const POSES = [
-  { key: 'left', label: 'Left', hint: 'Turn your face a little to your left.' },
-  { key: 'front', label: 'Front', hint: 'Face the camera with a natural smile.' },
-  { key: 'right', label: 'Right', hint: 'Turn your face a little to your right.' },
-];
-
 const fmtDate = (d) => (d ? new Date(d).toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' }) : null);
 
 export function EventLinkPage() {
@@ -19,9 +13,9 @@ export function EventLinkPage() {
 
   const [event, setEvent] = useState(null);
   const [loadError, setLoadError] = useState(null);
-  const [selfies, setSelfies] = useState({ left: null, front: null, right: null });
+  const [selfie, setSelfie] = useState(null);
   const [consent, setConsent] = useState(false);
-  const [cameraPose, setCameraPose] = useState(null);
+  const [showCamera, setShowCamera] = useState(false);
   const [searching, setSearching] = useState(false);
   const [uploaded, setUploaded] = useState(0);
   const [error, setError] = useState(null);
@@ -33,16 +27,12 @@ export function EventLinkPage() {
     api.eventByLink(token).then(setEvent).catch((e) => setLoadError(e.message));
   }, [token]);
 
-  const taken = POSES.filter((p) => selfies[p.key]).length;
-  const ready = taken === 3 && consent;
+  const ready = Boolean(selfie) && consent;
 
-  function capture(poseKey, file) {
+  function capture(file) {
     setError(null);
-    setSelfies((s) => ({ ...s, [poseKey]: file }));
-    const order = POSES.map((p) => p.key);
-    const next = order.find((k) => k !== poseKey && !selfies[k] && k !== poseKey);
-    const remaining = order.filter((k) => k !== poseKey && !selfies[k]);
-    setCameraPose(remaining.length ? remaining[0] : null);
+    setSelfie(file);
+    setShowCamera(false);
   }
 
   async function findPhotos() {
@@ -51,8 +41,7 @@ export function EventLinkPage() {
     setUploaded(0);
     setError(null);
     try {
-      const files = POSES.map((p) => selfies[p.key]);
-      const body = await api.searchByLink(token, files, { onUploadProgress: setUploaded });
+      const body = await api.searchByLink(token, [selfie], { onUploadProgress: setUploaded });
       // The search response now carries the whole gallery payload, so Results
       // can paint without a second fetch. Pass the perf timestamps alongside it.
       navigate(`/results/${body.searchId}`, {
@@ -76,17 +65,15 @@ export function EventLinkPage() {
 
   if (searching) return <SearchingScreen eventName={event?.name} uploaded={uploaded} />;
 
-  if (cameraPose) {
-    const pose = POSES.find((p) => p.key === cameraPose);
-    const idx = POSES.findIndex((p) => p.key === cameraPose);
+  if (showCamera) {
     return (
       <CameraCapture
-        step={idx + 1}
-        total={3}
-        label={`${pose.label} — ${pose.hint}`}
-        hint={pose.hint}
-        onCapture={(file) => capture(cameraPose, file)}
-        onClose={() => setCameraPose(null)}
+        step={1}
+        total={1}
+        label="Your selfie — face the camera with a natural smile."
+        hint="Face the camera with a natural smile."
+        onCapture={capture}
+        onClose={() => setShowCamera(false)}
       />
     );
   }
@@ -123,20 +110,17 @@ export function EventLinkPage() {
 
         <div className="relative mt-10 text-center">
           <h2 className="title text-[clamp(1.8rem,4vw,2.6rem)] text-ink">
-            Take <span className="text-accent">3 photos</span> of yourself
+            Take <span className="text-accent">1 photo</span> of yourself
           </h2>
           <Spark className="absolute -top-2 left-1/2 h-6 w-6 -translate-x-16" />
-          <p className="mt-2 text-[15px] text-ink-soft">Front, left and right — taken live, so only you can find you.</p>
+          <p className="mt-2 text-[15px] text-ink-soft">One quick selfie, taken live, so only you can find you.</p>
         </div>
 
-        {/* Pose cards */}
-        <div className="mt-8 grid gap-4 sm:grid-cols-3">
-          {POSES.map((pose) => {
-            const file = selfies[pose.key];
-            return (
-              <PoseCard key={pose.key} pose={pose} file={file} onCapture={() => setCameraPose(pose.key)} />
-            );
-          })}
+        {/* Selfie card */}
+        <div className="mt-8 flex justify-center">
+          <div className="w-full max-w-xs">
+            <SelfieCard file={selfie} onCapture={() => setShowCamera(true)} />
+          </div>
         </div>
 
         {/* Consent */}
@@ -148,7 +132,7 @@ export function EventLinkPage() {
             className="mt-0.5 h-5 w-5 accent-[#2b5cff]"
           />
           <span className="text-sm leading-relaxed text-ink-soft">
-            I agree to let HeyMe use my photos to find my face in this event. My selfies are processed
+            I agree to let HeyMe use my photo to find my face in this event. My selfie is processed
             temporarily and <span className="font-semibold text-ink">never stored</span>.
           </span>
         </label>
@@ -159,7 +143,7 @@ export function EventLinkPage() {
           <Button type="button" disabled={!ready} onClick={findPhotos} className="relative w-full px-8 py-4 text-lg sm:w-auto">
             <Icon name="search" className="h-5 w-5" /> Find my photos <Icon name="arrow" className="h-4 w-4" />
           </Button>
-          {!ready && <p className="text-sm text-muted">{taken} of 3 photos taken{!consent && taken === 3 ? ' · accept the notice above' : ''}</p>}
+          {!ready && <p className="text-sm text-muted">{selfie ? (consent ? '' : 'Accept the notice above to continue') : 'Take your photo to continue'}</p>}
           <Squiggle className="h-4 w-28 opacity-80" />
         </div>
 
@@ -172,7 +156,7 @@ export function EventLinkPage() {
   );
 }
 
-function PoseCard({ pose, file, onCapture }) {
+function SelfieCard({ file, onCapture }) {
   const [preview, setPreview] = useState(null);
   useEffect(() => {
     if (!file) return setPreview(null);
@@ -182,10 +166,10 @@ function PoseCard({ pose, file, onCapture }) {
   }, [file]);
 
   return (
-    <button type="button" onClick={onCapture} className="card lift group overflow-hidden p-3 text-center">
+    <button type="button" onClick={onCapture} className="card lift group w-full overflow-hidden p-3 text-center">
       <div className="relative aspect-square overflow-hidden rounded-xl bg-grape-soft">
         {preview ? (
-          <img src={preview} alt={`${pose.label} selfie`} className="h-full w-full object-cover" />
+          <img src={preview} alt="Your selfie" className="h-full w-full object-cover" />
         ) : (
           <div className="flex h-full w-full flex-col items-center justify-center text-grape">
             <svg viewBox="0 0 24 24" className="h-12 w-12" fill="none" stroke="currentColor" strokeWidth="1.5">
@@ -195,7 +179,7 @@ function PoseCard({ pose, file, onCapture }) {
         )}
         {file && <span className="absolute right-2 top-2 grid h-7 w-7 place-items-center rounded-full bg-accent text-white"><Icon name="check" className="h-4 w-4" /></span>}
       </div>
-      <p className="title-sm mt-3 text-lg text-ink">{pose.label}</p>
+      <p className="title-sm mt-3 text-lg text-ink">Your selfie</p>
       <p className="mt-0.5 flex items-center justify-center gap-1 text-xs font-semibold text-accent">
         {!file && <Icon name="camera" className="h-3.5 w-3.5" />}{file ? 'Retake' : 'Capture'}
       </p>

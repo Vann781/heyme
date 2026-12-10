@@ -24,8 +24,9 @@ async function request(path, options = {}) {
 }
 
 /**
- * Uploads the three selfies to a public event-link search. Uses XHR rather than
- * fetch so the upload progress is real: phone photos are several megabytes.
+ * Uploads the participant's selfie(s) to a public event-link search. Uses XHR
+ * rather than fetch so the upload progress is real: phone photos are several
+ * megabytes. The flow sends one selfie; the array shape supports more.
  */
 function searchByLink(token, selfies, { onUploadProgress } = {}) {
   return new Promise((resolve, reject) => {
