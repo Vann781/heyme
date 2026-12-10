@@ -1,9 +1,11 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { Router } from 'express';
+import multer from 'multer';
 import { config } from '../config.js';
 import { AppError } from '../middleware/errorHandler.js';
 import * as repo from '../db/heyme.js';
+import * as storage from '../db/storage.js';
 import { getGoogleDriveService, parseDriveFolderId } from '../services/googleDrive.js';
 import { getEventIndexer, MODEL_TAG } from '../services/eventIndexer.js';
 import { isHeif, heifToJpeg, isProcessableImage } from '../utils/imageConverter.js';
@@ -16,6 +18,43 @@ const markerFor = (event) => `heyme-verify-${String(event.id).slice(0, 8)}`;
 
 /** Public participant link for a published event. */
 const shareUrl = (token) => (token ? `${config.frontendUrl}/e/${token}` : null);
+
+/**
+ * In-memory single-file upload for a browser-generated WebP preview. Small by
+ * design — a gallery thumbnail, not an original — so a 2 MB ceiling is ample
+ * and keeps memory bounded. Only WebP is accepted; anything else is rejected
+ * before it reaches the handler.
+ */
+const previewUpload = multer({
+  storage: multer.memoryStorage(),
+  limits: { fileSize: 2 * 1024 * 1024, files: 1 },
+  fileFilter(req, file, callback) {
+    if ((file.mimetype ?? '').toLowerCase() === 'image/webp') {
+      callback(null, true);
+      return;
+    }
+    callback(new AppError('A preview must be a WebP image.', 400));
+  },
+}).single('preview');
+
+/** Turns multer's errors into the same user-safe shape as everything else. */
+function previewUploadMw(req, res, next) {
+  previewUpload(req, res, (err) => {
+    if (!err) {
+      next();
+      return;
+    }
+    if (err instanceof multer.MulterError) {
+      const message =
+        err.code === 'LIMIT_FILE_SIZE'
+          ? 'That preview image is too large.'
+          : 'We could not read the uploaded preview.';
+      next(new AppError(message, 400));
+      return;
+    }
+    next(err);
+  });
+}
 
 /**
  * Organizer routes (mounted at /api/admin for frontend compatibility). Any
@@ -116,6 +155,9 @@ router.post('/events/:eventId/extend', async (req, res) => {
 router.delete('/events/:eventId', async (req, res) => {
   const event = await organizerEvent(req);
   await repo.deleteEvent(event.id);
+  // Reclaim the event's stored preview bytes. Best-effort: the DB rows are
+  // already gone, so a storage hiccup must not fail the delete.
+  await storage.removeEventPreviews(event.id);
   res.json({ ok: true });
 });
 
@@ -305,6 +347,42 @@ router.post('/events/:eventId/index/browser', async (req, res) => {
   }
 
   if (done) await repo.setEventStatus(event.id, 'ready', { indexed_at: new Date().toISOString() });
+  res.json({ ok: true });
+});
+
+/**
+ * POST /api/admin/events/:eventId/photos/preview — store a WebP preview the
+ * organizer's browser generated during indexing. The multipart body carries the
+ * `preview` file plus the photo's driveFileId and name. We resolve (or create)
+ * the photo row idempotently to get its id, upload the preview under a
+ * deterministic key, and record that key. Preview handling is kept entirely
+ * separate from the embeddings path, so a preview failure never corrupts the
+ * index — it just returns a clean error.
+ */
+router.post('/events/:eventId/photos/preview', previewUploadMw, async (req, res) => {
+  const event = await organizerEvent(req);
+
+  const driveFileId = String(req.body?.driveFileId ?? req.query?.driveFileId ?? '').trim();
+  const name = String(req.body?.name ?? req.query?.name ?? '').trim();
+  if (!driveFileId) throw new AppError('A driveFileId is required.', 400);
+  if (!req.file?.buffer) throw new AppError('A preview image is required.', 400);
+
+  // Idempotent by (event, drive_file_id). Reuse the row indexing already made so
+  // its real file_name / mime_type are preserved; only create one if missing.
+  // A preview can arrive before the embeddings batch has created the photo row,
+  // so when we create it here we must supply a valid (NOT NULL) mime_type: use
+  // the original type the browser sent, falling back to a safe default.
+  let photo = await repo.getPhotoByDriveFileId(event.id, driveFileId);
+  if (!photo) {
+    const mimeType = String(req.body?.mimeType ?? req.query?.mimeType ?? '').trim() || 'image/jpeg';
+    [photo] = await repo.upsertPhotos(event.id, [{ id: driveFileId, name, mimeType }]);
+  }
+
+  // Deterministic key so a re-indexed photo overwrites its own preview.
+  const key = `${event.id}/${photo.id}.webp`;
+  await storage.uploadPreview(key, req.file.buffer);
+  await repo.setPhotoPreviewKey(photo.id, key);
+
   res.json({ ok: true });
 });
 

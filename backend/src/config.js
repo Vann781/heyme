@@ -151,4 +151,19 @@ export const config = Object.freeze({
 
   /** How long a set of search results stays reachable. */
   searchSessionTtlMinutes: Number(process.env.SEARCH_SESSION_TTL_MINUTES) || 120,
+
+  /**
+   * Lightweight gallery previews. Instead of streaming a full Drive original for
+   * every thumbnail, we serve a small WebP — generated in the organizer's browser
+   * at index time and stored in a private Supabase bucket, or produced on demand
+   * for older events. Keeps the 0.1-CPU free service off the hot path.
+   */
+  preview: {
+    bucket: process.env.PREVIEW_BUCKET || 'heyme-previews',
+    maxEdge: Number(process.env.PREVIEW_MAX_EDGE) || 480,
+    quality: Number(process.env.PREVIEW_QUALITY) || 72, // webp quality 1..100
+  },
+
+  /** Performance instrumentation — structured stage-timing logs, on by default. */
+  perf: { log: process.env.PERF_LOG !== 'false' },
 });

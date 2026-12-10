@@ -14,8 +14,9 @@ const CONFIGURED = Boolean(config.supabase.url && config.supabase.serviceRoleKey
 
 describe('live integration', { skip: CONFIGURED ? false : 'no Supabase credentials' }, () => {
   let admin, anon, server, base, repo;
-  let userA, userB, orgId, eventId, photoId, userToken;
-  let migrated = false;
+  let userA, userB, orgId, eventId, photoId, photoId2, userToken;
+  let migrated = false; // migration 0006 (share_token + nullable user_id)
+  let rpc = false; // migrations 0007/0008 (search RPCs + preview columns)
   let shareToken, anonSessionToken;
 
   before(async () => {
@@ -41,27 +42,48 @@ describe('live integration', { skip: CONFIGURED ? false : 'no Supabase credentia
 
     orgId = (await repo.getOrCreateOrgForUser(userA.id, 'IT org')).id;
     eventId = (await repo.createEvent({ organizationId: orgId, title: 'IT event', createdBy: userA.id })).id;
-    [{ id: photoId }] = await repo.upsertPhotos(eventId, [{ id: 'it-drive-1', name: 'a.jpg', mimeType: 'image/jpeg' }]);
+    const photos = await repo.upsertPhotos(eventId, [
+      { id: 'it-drive-1', name: 'a.jpg', mimeType: 'image/jpeg' },
+      { id: 'it-drive-2', name: 'b.jpg', mimeType: 'image/jpeg' },
+    ]);
+    photoId = photos[0].id;
+    photoId2 = photos[1].id;
 
-    // User-scoped session (works without 0006).
+    // createSearchSession now runs through the 0007 RPC, so creating this
+    // user-scoped session doubles as the 0007/0008 probe: if the RPC is absent
+    // it throws, and every RPC-dependent assertion below self-skips.
     userToken = `it-utoken-${Date.now()}`;
-    await repo.createSearchSession({
-      token: userToken, eventId, userId: userA.id,
-      expiresAt: new Date(Date.now() + 60_000).toISOString(), photoIds: [photoId],
-    });
+    try {
+      await repo.createSearchSession({
+        token: userToken, eventId, userId: userA.id,
+        expiresAt: new Date(Date.now() + 60_000).toISOString(), photoIds: [photoId],
+      });
+      rpc = true;
+    } catch {
+      rpc = false;
+    }
 
-    // Detect migration 0006 by publishing (sets share_token) + an anon session.
+    // Detect migration 0006 by publishing (sets share_token).
     try {
       const published = await repo.publishEvent(eventId);
       shareToken = published.share_token;
-      anonSessionToken = `it-atoken-${Date.now()}`;
-      await repo.createSearchSession({
-        token: anonSessionToken, eventId, userId: null,
-        expiresAt: new Date(Date.now() + 60_000).toISOString(), photoIds: [photoId],
-      });
       migrated = Boolean(shareToken);
     } catch {
       migrated = false;
+    }
+
+    // Anonymous result session — needs both 0006 (nullable user_id) and the
+    // 0007 RPC.
+    if (rpc) {
+      try {
+        anonSessionToken = `it-atoken-${Date.now()}`;
+        await repo.createSearchSession({
+          token: anonSessionToken, eventId, userId: null,
+          expiresAt: new Date(Date.now() + 60_000).toISOString(), photoIds: [photoId],
+        });
+      } catch {
+        anonSessionToken = null;
+      }
     }
   });
 
@@ -84,11 +106,13 @@ describe('live integration', { skip: CONFIGURED ? false : 'no Supabase credentia
     assert.equal(me.email, userA.email);
   });
 
-  it('authorizes only photos the search returned (IDOR)', async () => {
+  it('authorizes only photos the search returned (IDOR)', async (t) => {
+    if (!rpc) return t.skip('migration 0007/0008 not applied');
     const session = await repo.getActiveSearchSessionForUser(userToken, userA.id);
     assert.ok(session);
     assert.equal(await repo.searchSessionHasPhoto(session.id, photoId), true);
     assert.equal(await repo.searchSessionHasPhoto(session.id, '00000000-0000-0000-0000-000000000000'), false);
+    return undefined;
   });
 
   it('resolves a published event by its share token', (t) => {
@@ -97,10 +121,59 @@ describe('live integration', { skip: CONFIGURED ? false : 'no Supabase credentia
   });
 
   it('authorizes an anonymous result session by token alone', async (t) => {
-    if (!migrated) return t.skip('migration 0006 not applied');
+    if (!migrated || !anonSessionToken) return t.skip('migration 0006/0007 not applied');
     const s = await repo.getActiveSearchSession(anonSessionToken);
     assert.ok(s, 'anonymous session reachable by token');
     assert.equal(await repo.searchSessionHasPhoto(s.id, photoId), true);
+    return undefined;
+  });
+
+  it('persists ranked results and returns them in rank order', async (t) => {
+    if (!rpc) return t.skip('migration 0007/0008 not applied');
+    const token = `it-gallery-${Date.now()}`;
+    await repo.createSearchSession({
+      token, eventId, userId: null,
+      expiresAt: new Date(Date.now() + 60_000).toISOString(),
+      photoIds: [photoId, photoId2],
+    });
+    const gallery = await repo.sessionGallery(token);
+    assert.ok(gallery, 'gallery resolved by token');
+    assert.equal(gallery.event.id, eventId);
+    // Rank follows the order the results were persisted in.
+    assert.deepEqual(gallery.photos.map((p) => p.id), [photoId, photoId2]);
+    return undefined;
+  });
+
+  it('authorizes an in-set photo and rejects out-of-set / zero uuid', async (t) => {
+    if (!rpc) return t.skip('migration 0007/0008 not applied');
+    const token = `it-authz-${Date.now()}`;
+    await repo.createSearchSession({
+      token, eventId, userId: null,
+      expiresAt: new Date(Date.now() + 60_000).toISOString(),
+      photoIds: [photoId],
+    });
+    const ok = await repo.authorizeSessionPhoto(token, photoId);
+    assert.ok(ok, 'in-set photo authorized');
+    assert.equal(ok.photoId, photoId);
+    assert.equal(ok.eventId, eventId);
+    // photoId2 is a real photo in the same event but NOT in this result set.
+    assert.equal(await repo.authorizeSessionPhoto(token, photoId2), null);
+    assert.equal(await repo.authorizeSessionPhoto(token, '00000000-0000-0000-0000-000000000000'), null);
+    return undefined;
+  });
+
+  it('matches the expected qualifying photo on a tiny seeded event', async (t) => {
+    if (!rpc) return t.skip('migration 0007/0008 not applied');
+    // Seed one face with a known unit embedding, then search with that same
+    // vector as all three selfies — a perfect, all-three-agree match.
+    const embedding = new Float32Array(512);
+    embedding[0] = 1;
+    await repo.insertFaces(eventId, photoId, [{ faceIndex: 0, embedding }], { modelTag: 'it-test' });
+
+    const rows = await repo.matchEventFaces(eventId, [embedding, embedding, embedding], 0.4);
+    assert.ok(rows.length >= 1, 'at least one qualifying photo');
+    assert.equal(rows[0].photoId, photoId);
+    assert.ok(rows[0].bestSimilarity >= 0.9, `expected a strong match, got ${rows[0].bestSimilarity}`);
     return undefined;
   });
 });

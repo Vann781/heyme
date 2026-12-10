@@ -32,6 +32,28 @@ export class MatchingService {
       throw new AppError('This event is still being prepared. Please try again later.', 409);
     }
 
+    // Preferred path: the whole comparison runs in Postgres/pgvector and comes
+    // back already ranked. No embeddings are streamed into the Node heap, and
+    // no extra COUNT is issued just to report a total.
+    if (this.repo.matchEventFaces) {
+      const rows = await this.repo.matchEventFaces(event.id, selfieEmbeddings, this.threshold);
+      const matches = rows.map((r) => ({
+        photoId: r.photoId,
+        fileName: r.fileName,
+        mimeType: r.mimeType,
+        agreement: r.agreement,
+        score: r.bestSimilarity,
+      }));
+      return {
+        event: { id: event.id, name: event.title },
+        matches,
+        searched: { matched: matches.length },
+      };
+    }
+
+    // Fallback (pre-migration / offline tests): compare in JS. Kept
+    // behaviourally identical to the RPC so results don't shift when the
+    // migration lands.
     const faces = await this.repo.loadEventEmbeddings(event.id);
 
     // Best face per photo, keyed by photo so duplicates collapse naturally.
@@ -43,12 +65,25 @@ export class MatchingService {
 
       const agreement = similarities.filter((s) => s >= this.threshold).length;
       const current = best.get(face.photoId);
-      if (!current || agreement > current.agreement || score > current.score) {
+      // Higher agreement wins; ties break on the higher score — the RPC's exact
+      // lexicographic order, so the chosen face per photo matches either path.
+      if (
+        !current ||
+        agreement > current.agreement ||
+        (agreement === current.agreement && score > current.score)
+      ) {
         best.set(face.photoId, { photoId: face.photoId, score, agreement });
       }
     }
 
-    const matches = [...best.values()].sort((a, b) => b.agreement - a.agreement || b.score - a.score);
+    // Rank agreement first, score second, with a stable photo-id tie-break so
+    // equal rows come back in a deterministic order (again matching the RPC).
+    const matches = [...best.values()].sort(
+      (a, b) =>
+        b.agreement - a.agreement ||
+        b.score - a.score ||
+        (a.photoId < b.photoId ? -1 : a.photoId > b.photoId ? 1 : 0),
+    );
 
     return {
       event: { id: event.id, name: event.title },

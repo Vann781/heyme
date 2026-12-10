@@ -89,11 +89,14 @@ export function CameraCapture({ step, total, label, hint, onCapture, onClose }) 
     if (!video || !video.videoWidth) return;
 
     // Square crop from the centre: faces sit in the middle, and it matches
-    // the preview the person just saw.
+    // the preview the person just saw. We downscale to a 640px edge and export
+    // JPEG at 0.82 so the upload is a few hundred KB, not several megabytes —
+    // the slow part of the search is the selfie upload, not the match.
     const size = Math.min(video.videoWidth, video.videoHeight);
+    const edge = Math.min(size, 640);
     const canvas = document.createElement('canvas');
-    canvas.width = size;
-    canvas.height = size;
+    canvas.width = edge;
+    canvas.height = edge;
 
     canvas
       .getContext('2d')
@@ -105,8 +108,8 @@ export function CameraCapture({ step, total, label, hint, onCapture, onClose }) 
         size,
         0,
         0,
-        size,
-        size,
+        edge,
+        edge,
       );
 
     canvas.toBlob(
@@ -115,7 +118,7 @@ export function CameraCapture({ step, total, label, hint, onCapture, onClose }) 
         onCapture(new File([blob], `selfie-${step}.jpg`, { type: 'image/jpeg' }));
       },
       'image/jpeg',
-      0.92,
+      0.82,
     );
   }
 

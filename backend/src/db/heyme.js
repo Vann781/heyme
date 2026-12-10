@@ -431,6 +431,33 @@ export async function countPhotos(eventId) {
   return count ?? 0;
 }
 
+/** Looks up a photo by its Drive file id within an event (id + preview_key only). */
+export async function getPhotoByDriveFileId(eventId, driveFileId) {
+  const db = getSupabase();
+  const { data, error } = await db
+    .from('heyme_event_photos')
+    .select('id, preview_key')
+    .eq('event_id', eventId)
+    .eq('drive_file_id', driveFileId)
+    .maybeSingle();
+  if (error) throw new Error(`getPhotoByDriveFileId: ${error.message}`);
+  return data;
+}
+
+/** Records the stored-preview key for a photo (migration 0008 columns). */
+export async function setPhotoPreviewKey(photoId, key) {
+  const db = getSupabase();
+  return unwrap(
+    await db
+      .from('heyme_event_photos')
+      .update({ preview_key: key, preview_generated_at: new Date().toISOString() })
+      .eq('id', photoId)
+      .select()
+      .single(),
+    'setPhotoPreviewKey',
+  );
+}
+
 /** Removes an event's photos (face_index rows cascade). */
 export async function clearEventPhotos(eventId) {
   const db = getSupabase();
@@ -493,33 +520,63 @@ export async function loadEventEmbeddings(eventId) {
   return out;
 }
 
+/**
+ * Matches a participant's three selfies against one event's faces in the
+ * database (migration 0007's heyme_match_event_faces), returning photos already
+ * ranked (agreement desc, best_similarity desc, photo_id asc). This keeps the
+ * whole comparison in Postgres/pgvector rather than streaming every embedding
+ * into the Node heap — the heavy lifting the free-tier host cannot afford.
+ *
+ * Selfie embeddings are passed as pgvector text ("[f1,f2,...]") via encodeVector.
+ */
+export async function matchEventFaces(eventId, selfieEmbeddings, threshold) {
+  const db = getSupabase();
+  const e = selfieEmbeddings;
+  const rows = unwrap(
+    await db.rpc('heyme_match_event_faces', {
+      p_event_id: eventId,
+      p_selfie1: encodeVector(e[0]),
+      p_selfie2: encodeVector(e[1]),
+      p_selfie3: encodeVector(e[2]),
+      p_threshold: threshold,
+    }),
+    'matchEventFaces',
+  );
+  return (rows ?? []).map((r) => ({
+    photoId: r.photo_id,
+    fileName: r.file_name,
+    mimeType: r.mime_type,
+    agreement: r.agreement,
+    bestSimilarity: r.best_similarity,
+  }));
+}
+
 // --- search sessions + results --------------------------------------------
 
 /**
- * Records a completed search and the exact photos it may serve. Not a single DB
- * transaction (PostgREST), so on a failure writing the result set the session
- * row is cleaned up to avoid a session that authorizes nothing.
+ * Records a completed search and the exact photos it may serve, in one atomic
+ * transaction (migration 0007's heyme_create_search_session). The function
+ * inserts the session row and its ranked result set together, so a session can
+ * never exist that authorizes nothing. Returns the inserted session row;
+ * callers read session.token and session.expires_at.
+ *
+ * verificationId is accepted for call-site compatibility but is not part of the
+ * RPC contract, so it is not forwarded.
  */
 export async function createSearchSession({ token, eventId, userId = null, verificationId = null, expiresAt, photoIds }) {
   const db = getSupabase();
-  const session = unwrap(
-    await db
-      .from('heyme_search_sessions')
-      .insert({ token, event_id: eventId, user_id: userId, verification_id: verificationId, expires_at: expiresAt })
-      .select()
-      .single(),
-    'createSearchSession.session',
+  const data = unwrap(
+    await db.rpc('heyme_create_search_session', {
+      p_token: token,
+      p_event_id: eventId,
+      p_user_id: userId,
+      p_expires_at: expiresAt,
+      p_photo_ids: photoIds,
+    }),
+    'createSearchSession',
   );
-
-  if (photoIds.length > 0) {
-    const rows = photoIds.map((pid) => ({ search_session_id: session.id, photo_id: pid }));
-    const { error } = await db.from('heyme_search_results').insert(rows);
-    if (error) {
-      await db.from('heyme_search_sessions').delete().eq('id', session.id);
-      throw new Error(`createSearchSession.results: ${error.message}`);
-    }
-  }
-  return session;
+  // The function may surface its row as a single object or a one-row set.
+  return Array.isArray(data) ? data[0] : data;
 }
 
 /** Active (unexpired) search session by token alone — participants are anonymous. */
@@ -581,4 +638,52 @@ export async function deleteExpiredSearchSessions() {
     await db.from('heyme_search_sessions').delete().lt('expires_at', nowIso),
     'deleteExpiredSearchSessions',
   );
+}
+
+/**
+ * Authorizes a single photo for a session token in one round-trip (migration
+ * 0007's heyme_authorize_session_photo), enforcing expiry and result-set
+ * membership inside the function. Zero rows means not authorized / expired /
+ * not in this search's results — returned as null, with no way to tell those
+ * apart from the outside. Otherwise returns everything the delivery path needs.
+ */
+export async function authorizeSessionPhoto(token, photoId) {
+  const db = getSupabase();
+  const rows = unwrap(
+    await db.rpc('heyme_authorize_session_photo', { p_token: token, p_photo_id: photoId }),
+    'authorizeSessionPhoto',
+  );
+  const row = Array.isArray(rows) ? rows[0] : rows;
+  if (!row) return null;
+  return {
+    photoId: row.photo_id,
+    eventId: row.event_id,
+    driveFileId: row.drive_file_id,
+    fileName: row.file_name,
+    mimeType: row.mime_type,
+    previewKey: row.preview_key,
+  };
+}
+
+/**
+ * The full gallery for a session token (migration 0007's heyme_session_gallery):
+ * event info plus the photos it found, already rank-ordered. A missing/expired
+ * session yields no rows -> null. A valid session with no results yields a
+ * single row whose photo_id is null, which we filter out, leaving an empty
+ * photos array.
+ */
+export async function sessionGallery(token) {
+  const db = getSupabase();
+  const rows = unwrap(
+    await db.rpc('heyme_session_gallery', { p_token: token }),
+    'sessionGallery',
+  );
+  if (!rows || rows.length === 0) return null;
+  const first = rows[0];
+  return {
+    sessionId: first.session_id,
+    event: { id: first.event_id, name: first.event_title },
+    expiresAt: first.expires_at,
+    photos: rows.filter((r) => r.photo_id).map((r) => ({ id: r.photo_id, name: r.file_name })),
+  };
 }

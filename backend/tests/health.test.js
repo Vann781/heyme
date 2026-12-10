@@ -21,7 +21,16 @@ describe('API basics', () => {
   it('GET /api/health returns ok', async () => {
     const res = await fetch(`${baseUrl}/api/health`);
     assert.equal(res.status, 200);
-    assert.deepEqual(await res.json(), { status: 'ok' });
+    const body = await res.json();
+    assert.equal(body.status, 'ok');
+    assert.equal(typeof body.uptime, 'number');
+    assert.equal(typeof body.timestamp, 'string');
+  });
+
+  it('GET /healthz returns ok for uptime monitors', async () => {
+    const res = await fetch(`${baseUrl}/healthz`);
+    assert.equal(res.status, 200);
+    assert.equal((await res.json()).status, 'ok');
   });
 
   it('unknown routes return a clean 404', async () => {

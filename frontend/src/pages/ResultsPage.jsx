@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
-import { useParams } from 'react-router-dom';
+import { useLocation, useParams } from 'react-router-dom';
 import { api } from '../services/api.js';
+import { logFirstThumbnail } from '../lib/perf.js';
 import { Button, Spinner, Logo, Icon, Footer, Squiggle, Spark, Blob } from '../components/ui.jsx';
 
 function useCountdown(expiresAt) {
@@ -23,15 +24,27 @@ function useCountdown(expiresAt) {
 
 export function ResultsPage() {
   const { searchId } = useParams();
-  const [results, setResults] = useState(null);
+  const location = useLocation();
+  // The search response carries the full gallery, handed over via router state,
+  // so on the happy path the grid paints immediately with no second fetch.
+  const [results, setResults] = useState(() => location.state?.results ?? null);
   const [error, setError] = useState(null);
   const [viewing, setViewing] = useState(null);
   const downloadFrame = useRef(null);
+  const perfLogged = useRef(false);
   const left = useCountdown(results?.expiresAt);
 
   useEffect(() => {
+    // Only fetch for a refresh or a direct link — otherwise we already have it.
+    if (results) return;
     api.results(searchId).then(setResults).catch((e) => setError(e.message));
-  }, [searchId]);
+  }, [searchId, results]);
+
+  function onFirstThumbnail() {
+    if (perfLogged.current) return;
+    perfLogged.current = true;
+    logFirstThumbnail(location.state?.perf);
+  }
 
   function downloadAll() {
     if (!results) return;
@@ -106,7 +119,16 @@ export function ResultsPage() {
           {photos.map((photo, i) => (
             <li key={photo.id} className={`polaroid lift group ${i % 3 === 0 ? '-rotate-1' : i % 3 === 1 ? 'rotate-1' : ''}`}>
               <button type="button" onClick={() => setViewing(photo)} className="block aspect-square w-full overflow-hidden rounded bg-grape-soft">
-                <img src={api.photoUrl(searchId, photo.id)} alt="" loading="lazy" className="h-full w-full object-cover" />
+                <img
+                  src={api.previewUrl(searchId, photo.id)}
+                  alt=""
+                  // Rush the first thumbnail; let the rest stream in lazily.
+                  fetchpriority={i === 0 ? 'high' : undefined}
+                  loading={i === 0 ? 'eager' : 'lazy'}
+                  decoding="async"
+                  onLoad={i === 0 ? onFirstThumbnail : undefined}
+                  className="h-full w-full object-cover"
+                />
               </button>
               <a href={api.downloadUrl(searchId, photo.id)} className="mt-2 flex items-center justify-center gap-1 text-xs font-semibold text-accent opacity-0 transition-opacity group-hover:opacity-100 max-sm:opacity-100">
                 <Icon name="download" className="h-3.5 w-3.5" /> Download

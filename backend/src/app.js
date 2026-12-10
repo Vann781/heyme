@@ -34,6 +34,8 @@ export function createApp(services = {}) {
   app.use(attachUser);
 
   app.use('/api/health', healthRoutes);
+  // Bare path for uptime monitors that prefer a root URL (UptimeRobot etc.).
+  app.use('/healthz', healthRoutes);
   app.use('/api/auth', authRoutes);
 
   // Participants are anonymous: the event share link (/api/e/:token) grants the

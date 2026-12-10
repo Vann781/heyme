@@ -1,5 +1,5 @@
 import { api } from '../services/api.js';
-import { loadModels, detectAndEmbed } from './face.js';
+import { loadModels, detectEmbedAndPreview } from './face.js';
 
 /**
  * Runs event indexing entirely in the organizer's browser:
@@ -25,9 +25,15 @@ export async function indexInBrowser(eventId, { onProgress = () => {} } = {}) {
   for (const p of photos) {
     try {
       const blob = await api.drivePhotoBlob(eventId, p.id, p.name);
-      const faceList = await detectAndEmbed(blob);
+      // One decode yields both the embeddings and a gallery preview.
+      const { faces: faceList, preview } = await detectEmbedAndPreview(blob);
       batch.push({ driveFileId: p.id, fileName: p.name, mimeType: p.mimeType, faces: faceList });
       processed += 1; faces += faceList.length;
+      // Previews are a nicety for the participant gallery — never let one fail
+      // the photo, change the counts, or stop indexing.
+      if (preview) {
+        try { await api.uploadPreview(eventId, p.id, p.name, preview, p.mimeType); } catch { /* non-fatal */ }
+      }
     } catch {
       failed += 1;
     }

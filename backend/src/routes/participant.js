@@ -1,5 +1,6 @@
 import { Router } from 'express';
 import { randomBytes } from 'node:crypto';
+import { performance } from 'node:perf_hooks';
 import { config } from '../config.js';
 import { AppError } from '../middleware/errorHandler.js';
 import { selfieUpload } from '../middleware/upload.js';
@@ -53,32 +54,43 @@ const searchLimit = rateLimit({
 });
 
 router.post('/:token/search', searchLimit, selfieUpload, async (req, res) => {
+  const t0 = performance.now();
+
+  // Two independent reads up front: the platform kill switch and the live
+  // event. Neither depends on the other, so they run concurrently.
+  const [searchEnabled, event] = await Promise.all([
+    repo.getPlatformSetting('search_enabled', true),
+    liveEvent(req.params.token),
+  ]);
+
   // Platform-wide emergency kill switch for biometric search.
-  if ((await repo.getPlatformSetting('search_enabled', true)) === false) {
+  if (searchEnabled === false) {
     throw new AppError('Photo search is temporarily paused. Please try again later.', 503);
   }
 
-  const event = await liveEvent(req.params.token);
-
-  // Record the participant's consent (they cannot reach this without agreeing).
-  await repo.recordConsent({
+  // Record the participant's consent (fire-and-forget: they cannot reach this
+  // without agreeing, and a consent-log hiccup must never fail the search).
+  repo.recordConsent({
     eventId: event.id,
     consentType: 'biometric_search',
     consentVersion: '1',
     granted: true,
   }).catch(() => {});
 
+  const tValidate = performance.now();
   const selfieEmbeddings = await validateAndEmbedSelfies(req.files, getFaceRecognitionService());
+  const validateMs = performance.now() - tValidate;
+
+  const tMatch = performance.now();
   const result = await getMatchingService().findMatches(selfieEmbeddings, event.id);
+  const matchMs = performance.now() - tMatch;
 
-  console.log(
-    `[search] event ${event.id} "${event.title}": ${result.matches.length} matches ` +
-      `from ${result.searched.faces} faces in ${result.searched.photos} photos`,
-  );
-
-  await repo.deleteExpiredSearchSessions();
-
+  // No in-request expired-session delete: retention is now owned by the
+  // scheduled sweeper (migration 0005 pg_cron / external cron). Expiry is still
+  // enforced on every result and photo read, so nothing stale is ever served.
   const expiresAt = new Date(Date.now() + config.searchSessionTtlMinutes * 60_000).toISOString();
+
+  const tSession = performance.now();
   const session = await repo.createSearchSession({
     token: randomBytes(32).toString('base64url'),
     eventId: event.id,
@@ -86,11 +98,25 @@ router.post('/:token/search', searchLimit, selfieUpload, async (req, res) => {
     expiresAt,
     photoIds: result.matches.map((m) => m.photoId),
   });
+  const sessionMs = performance.now() - tSession;
 
+  if (config.perf.log) {
+    // Privacy-safe stage timings. The event id is an internal uuid and fine to
+    // log; selfies, embeddings, tokens, Drive urls and credentials never are.
+    console.log(
+      `[perf] search event=${event.id} validate=${Math.round(validateMs)} ` +
+        `match=${Math.round(matchMs)} session=${Math.round(sessionMs)} ` +
+        `total=${Math.round(performance.now() - t0)} matched=${result.matches.length}`,
+    );
+  }
+
+  // Return the gallery payload so the client can paint immediately, while
+  // preserving matches[] for back-compat with older clients.
   res.json({
     searchId: session.token,
     expiresAt: session.expires_at,
     event: result.event,
+    photos: result.matches.map((m) => ({ id: m.photoId, name: m.fileName ?? null })),
     matches: result.matches.map((m) => ({ photoId: m.photoId })),
   });
 });

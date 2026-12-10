@@ -1,6 +1,7 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
 import { api } from '../services/api.js';
+import { now } from '../lib/perf.js';
 import { CameraCapture } from '../components/CameraCapture.jsx';
 import { Button, Notice, Spinner, Logo, Icon, Squiggle, Spark, Blob } from '../components/ui.jsx';
 
@@ -24,6 +25,9 @@ export function EventLinkPage() {
   const [searching, setSearching] = useState(false);
   const [uploaded, setUploaded] = useState(0);
   const [error, setError] = useState(null);
+  // When the participant first opened this link — the start of the "open ->
+  // first thumbnail" measurement, read when the results actually paint.
+  const eventOpenAt = useRef(now());
 
   useEffect(() => {
     api.eventByLink(token).then(setEvent).catch((e) => setLoadError(e.message));
@@ -42,13 +46,18 @@ export function EventLinkPage() {
   }
 
   async function findPhotos() {
+    const searchTapAt = now();
     setSearching(true);
     setUploaded(0);
     setError(null);
     try {
       const files = POSES.map((p) => selfies[p.key]);
-      const result = await api.searchByLink(token, files, { onUploadProgress: setUploaded });
-      navigate(`/results/${result.searchId}`);
+      const body = await api.searchByLink(token, files, { onUploadProgress: setUploaded });
+      // The search response now carries the whole gallery payload, so Results
+      // can paint without a second fetch. Pass the perf timestamps alongside it.
+      navigate(`/results/${body.searchId}`, {
+        state: { results: body, perf: { eventOpenAt: eventOpenAt.current, searchTapAt } },
+      });
     } catch (e) {
       setError(e.message);
       setSearching(false);

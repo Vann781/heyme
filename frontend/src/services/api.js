@@ -142,4 +142,30 @@ export const api = {
   photoUrl: (searchId, photoId) => `${API_URL}/api/searches/${searchId}/photos/${photoId}`,
   downloadUrl: (searchId, photoId) =>
     `${API_URL}/api/searches/${searchId}/photos/${photoId}/download`,
+
+  // Small private WebP preview, for gallery thumbnails and the grid. The viewer
+  // and downloads keep using photoUrl/downloadUrl (full Drive originals).
+  previewUrl: (searchId, photoId) =>
+    `${API_URL}/api/searches/${searchId}/photos/${photoId}/preview`,
+
+  // Browser-side indexing uploads a bounded WebP preview per photo so the
+  // participant gallery has thumbnails to paint instantly. Non-fatal: the
+  // caller treats a failure as "no preview, carry on".
+  uploadPreview: async (eventId, driveFileId, name, blob, mimeType = '') => {
+    const form = new FormData();
+    form.append('preview', blob, 'preview.webp');
+    // mimeType is the ORIGINAL photo's type: a preview can arrive before the
+    // embeddings batch has created the photo row, so the server may need it to
+    // create that row with a valid (NOT NULL) mime_type.
+    const q =
+      `driveFileId=${encodeURIComponent(driveFileId)}` +
+      `&name=${encodeURIComponent(name)}` +
+      (mimeType ? `&mimeType=${encodeURIComponent(mimeType)}` : '');
+    const r = await fetch(
+      `${API_URL}/api/admin/events/${eventId}/photos/preview?${q}`,
+      { method: 'POST', credentials: 'include', body: form },
+    );
+    if (!r.ok) throw new ApiError('Could not upload a preview.', r.status);
+    return true;
+  },
 };

@@ -46,10 +46,15 @@ export function modelsReady() {
 
 // --- image helpers ---------------------------------------------------------
 
-/** Decode a Blob to RGB at a bounded working size, honoring EXIF orientation. */
-async function toWorkingImage(blob) {
+/** Decode a Blob to an ImageBitmap, honoring EXIF orientation. */
+async function decodeBitmap(blob) {
   const bmp = await createImageBitmap(blob, { imageOrientation: 'from-image' }).catch(() => null);
   if (!bmp) throw new Error('decode failed');
+  return bmp;
+}
+
+/** Scale a decoded bitmap into bounded working RGB — the detector's input. */
+function bitmapToWorkingImage(bmp) {
   const scale = Math.min(1, MAX_WORKING / Math.max(bmp.width, bmp.height));
   const w = Math.max(1, Math.round(bmp.width * scale));
   const h = Math.max(1, Math.round(bmp.height * scale));
@@ -57,11 +62,37 @@ async function toWorkingImage(blob) {
   cv.width = w; cv.height = h;
   const ctx = cv.getContext('2d', { willReadFrequently: true });
   ctx.drawImage(bmp, 0, 0, w, h);
-  bmp.close?.();
   const rgba = ctx.getImageData(0, 0, w, h).data;
   const rgb = new Uint8ClampedArray(w * h * 3);
   for (let i = 0, j = 0; i < rgba.length; i += 4, j += 3) { rgb[j] = rgba[i]; rgb[j + 1] = rgba[i + 1]; rgb[j + 2] = rgba[i + 2]; }
   return { data: rgb, width: w, height: h };
+}
+
+/** A bounded WebP preview from the same decoded bitmap. Resolves null if WebP isn't supported. */
+function bitmapToPreview(bmp, maxEdge, quality) {
+  const scale = Math.min(1, maxEdge / Math.max(bmp.width, bmp.height));
+  const w = Math.max(1, Math.round(bmp.width * scale));
+  const h = Math.max(1, Math.round(bmp.height * scale));
+  const cv = document.createElement('canvas');
+  cv.width = w; cv.height = h;
+  cv.getContext('2d').drawImage(bmp, 0, 0, w, h);
+  return new Promise((resolve) => {
+    try {
+      // A browser without WebP encoding hands back a PNG instead; treat that as
+      // "no preview" rather than shipping the wrong format.
+      cv.toBlob((b) => resolve(b && b.type === 'image/webp' ? b : null), 'image/webp', quality);
+    } catch {
+      resolve(null);
+    }
+  });
+}
+
+/** Decode a Blob to RGB at a bounded working size, honoring EXIF orientation. */
+async function toWorkingImage(blob) {
+  const bmp = await decodeBitmap(blob);
+  const image = bitmapToWorkingImage(bmp);
+  bmp.close?.();
+  return image;
 }
 
 /** Letterbox the working image into the 640x640 detector tensor. */
@@ -178,9 +209,9 @@ function normalize(v) {
   return out;
 }
 
-/** Detect + embed every face in one image Blob. Returns [{faceIndex, score, embedding[512]}]. */
-export async function detectAndEmbed(blob) {
-  const image = await toWorkingImage(blob);
+/** Detect + embed every face in a bounded working image. The math here is the
+ *  part that must stay byte-for-byte compatible with the server. */
+async function embedWorkingImage(image) {
   const { tensor, scale } = toDetectorInput(image);
   const detOut = await detector.run({ [detector.inputNames[0]]: tensor });
   const faces = decodeDetections(detOut, scale).filter((f) => (f.box[2] - f.box[0]) >= MIN_FACE && (f.box[3] - f.box[1]) >= MIN_FACE);
@@ -193,4 +224,30 @@ export async function detectAndEmbed(blob) {
     results.push({ faceIndex: i, score: faces[i].score, embedding });
   }
   return results;
+}
+
+/** Detect + embed every face in one image Blob. Returns [{faceIndex, score, embedding[512]}]. */
+export async function detectAndEmbed(blob) {
+  const image = await toWorkingImage(blob);
+  return embedWorkingImage(image);
+}
+
+/**
+ * Detect + embed AND produce a gallery preview from a single decode — the photo
+ * is large, so decoding it twice would be the slow part of indexing. Returns
+ * { faces, preview }, where preview is a bounded WebP Blob (or null if WebP
+ * encoding isn't available). The detection path is identical to detectAndEmbed.
+ */
+export async function detectEmbedAndPreview(blob, { previewMaxEdge = 480, previewQuality = 0.72 } = {}) {
+  const bmp = await decodeBitmap(blob);
+  const image = bitmapToWorkingImage(bmp);
+  let preview = null;
+  try {
+    preview = await bitmapToPreview(bmp, previewMaxEdge, previewQuality);
+  } catch {
+    preview = null;
+  }
+  bmp.close?.();
+  const faces = await embedWorkingImage(image);
+  return { faces, preview };
 }
