@@ -105,14 +105,23 @@ export function PhotoFrame({ src, alt = '', className = '', frame = true }) {
 export function Footer() {
   return (
     <footer className="relative z-10 border-t border-line">
-      <div className="mx-auto flex max-w-6xl flex-col items-center justify-between gap-4 px-5 py-7 sm:flex-row sm:px-8">
-        <a href={brand.website} target="_blank" rel="noreferrer" className="flex items-center gap-2 text-sm text-muted hover:text-ink">
-          <span>A product by</span>
-          <img src={brand.parentLogo} alt={brand.parent} className="h-5 w-auto" />
-        </a>
-        <div className="flex items-center gap-5 text-sm font-semibold text-muted">
-          <span className="hidden sm:inline">Oh hey, that&apos;s me!</span>
+      <div className="mx-auto max-w-6xl px-5 py-8 sm:px-8">
+        <nav className="flex flex-wrap items-center justify-center gap-x-6 gap-y-2 text-sm font-semibold text-ink-soft">
+          <a href="/for/college-fests" className="hover:text-ink">For college fests</a>
+          <a href="/compare/fotoowl-kwikpic-alternatives" className="hover:text-ink">FotoOwl &amp; Kwikpic alternatives</a>
+          <a href="/guides/google-drive-event-photo-sharing" className="hover:text-ink">Google Drive sharing guide</a>
+          <a href="/open-source" className="hover:text-ink">Open source</a>
           <a href="/help" className="hover:text-ink">Help &amp; contact</a>
+          <a href="/privacy" className="hover:text-ink">Privacy</a>
+        </nav>
+        <div className="mt-6 flex flex-col items-center justify-between gap-4 border-t border-line pt-6 sm:flex-row">
+          <a href={brand.website} target="_blank" rel="noreferrer" className="flex items-center gap-2 text-sm text-muted hover:text-ink">
+            <span>A product by</span>
+            <img src={brand.parentLogo} alt={brand.parent} className="h-5 w-auto" />
+          </a>
+          <a href={brand.repo} target="_blank" rel="noreferrer" className="text-sm font-semibold text-muted hover:text-ink">
+            MIT-licensed source code · View on GitHub
+          </a>
         </div>
       </div>
     </footer>

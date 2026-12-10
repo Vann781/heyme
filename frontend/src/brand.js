@@ -18,6 +18,9 @@ export const brand = {
 
   website: import.meta.env.VITE_PARENT_URL ?? 'https://www.itadaki17.tech',
 
+  /** Public source repository (MIT-licensed). */
+  repo: import.meta.env.VITE_REPO_URL ?? 'https://github.com/Vann781/heyme',
+
   /** Logo lockup (icon + wordmark). Lives in /public/brand. */
   logo: '/brand/heyme-logo.png',
   /** Parent-company logo (ITADAKI 17 wordmark). */
