@@ -1,0 +1,14 @@
+# Hey Me — https://heyme.itadaki17.tech
+# Public marketing pages are crawlable. Private app routes (tokenised event
+# links, result sessions, organizer and platform dashboards) are kept out.
+
+User-agent: *
+Allow: /
+Disallow: /e/
+Disallow: /results/
+Disallow: /login
+Disallow: /organizer
+Disallow: /platform
+Disallow: /admin
+
+Sitemap: https://heyme.itadaki17.tech/sitemap.xml

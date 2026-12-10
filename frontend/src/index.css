@@ -1,5 +1,9 @@
 @import "tailwindcss";
 
+/* Static marketing/SEO pages are plain .mjs HTML (prerendered, not imported by
+ * the app bundle), so tell Tailwind to scan them for utility classes too. */
+@source "./marketing/**/*.mjs";
+
 /**
  * HeyMe design system — funky, youthful, playful but clean.
  * Cream canvas, electric-blue accent, grape + lime + lemon highlights, bold

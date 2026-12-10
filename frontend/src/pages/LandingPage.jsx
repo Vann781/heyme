@@ -32,7 +32,7 @@ export function LandingPage() {
         <Logo className="h-12" />
         <nav className="hidden items-center gap-7 text-[15px] font-semibold text-ink-soft md:flex">
           <a href="#how" className="hover:text-ink">How it works</a>
-          <a href="/login" className="hover:text-ink">For organizers</a>
+          <a href="/for/college-fests" className="hover:text-ink">For organizers</a>
           <a href="/help" className="hover:text-ink">FAQs</a>
         </nav>
         <Button as="link" to="/login" className="px-5 py-2.5 text-sm">Create an event</Button>
@@ -41,16 +41,16 @@ export function LandingPage() {
       <main className="relative z-10 mx-auto grid max-w-6xl items-center gap-10 px-5 pb-20 pt-6 sm:px-8 lg:grid-cols-2 lg:gap-6 lg:pt-10">
         <div>
           <Pill className="mb-6"><Icon name="camera" className="h-4 w-4 text-accent" /> Event Photo Finder</Pill>
-          <h1 className="title text-[clamp(2.6rem,7vw,4.6rem)] text-ink">
-            Find your <br className="hidden sm:block" />event photos{' '}
+          <h1 className="title text-[clamp(2.4rem,6.4vw,4.2rem)] text-ink">
+            Find your event photos with{' '}
             <span className="relative inline-block">
-              <span className="marker text-accent">fast.</span>
-              <Squiggle className="absolute -bottom-3 left-0 h-4 w-28" />
+              <span className="marker text-accent">three quick selfies.</span>
+              <Squiggle className="absolute -bottom-3 left-0 h-4 w-44" />
             </span>
           </h1>
           <p className="mt-6 max-w-md text-[17px] leading-relaxed text-ink-soft">
-            Take three quick photos of yourself — front, left and right — and grab every photo you're
-            in from the event album in seconds.
+            Open your event link, take three quick selfies — front, left and right — and download
+            every photo you're in from a college fest, hackathon or any event. No guest account needed.
           </p>
 
           <form onSubmit={go} className="mt-8 flex max-w-md flex-col gap-3 sm:flex-row">
